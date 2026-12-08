@@ -13,6 +13,7 @@ export type AuditTargetType =
   | 'workspace_task'
   | 'disk_node'
   | 'disk_root'
+  | 'disk_tag'
   | 'notice';
 
 /**

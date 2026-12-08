@@ -101,11 +101,11 @@
   - `getDouyinGenerationConcurrencyLimits(tenantId?)` — 读取抖音生成（候选脚本、分镜）的全平台与租户并发上限，未配置时 6 / 3 | keywords: 抖音生成并发配置, 租户并发上限, douyin-generation-concurrency, tenant-concurrency-limit
   - `getTenantPlatformAiPromptSupplement(tenantId?)` — 读取租户平台 AI 提示词，母平台作用域回退全局配置 | keywords: 平台AI提示词, 母平台回退, platform-ai-prompt, platform-scope-fallback
   - `getDefaultAiProvider`: 读取默认提供商（llm/em/video 未设 default 时 fallback 任一 enabled 记录）/get default provider
-  - `getAiProviderRuntimeById(id)` — 按 ID 读取已启用提供商的运行配置（类型、模型、baseUrl 兜底、Key、计费换算），不存在/停用/ID 非法返回 null，供工作流节点指定模型 | keywords: 按ID读取提供商, 节点运行配置, get-provider-runtime-by-id, node-runtime-config
+  - `getAiProviderRuntimeById(id)` — 按 ID 读取已启用提供商的运行配置（类型、模型、baseUrl 兜底、Key、计费换算、生图质量），不存在/停用/ID 非法返回 null，供工作流节点指定模型 | keywords: 按ID读取提供商, 节点运行配置, get-provider-runtime-by-id, node-runtime-config
   - `getDefaultAiProviderRuntime`: 读取默认提供商运行配置/get default provider runtime
   - `getAiProviderBillingConfig(providerCode, modelCategory, model?)` — 读取调用时 Token/Credit 换算与固定 Token 配置 | keywords: 提供商计费配置, Token兑换率, provider-billing-config, token-credit-rate
   - `getDefaultEmbeddingRuntime`: 读取默认向量配置/get default embedding runtime
-  - `getDefaultImageProviderRuntime`: 读取默认生图配置（严格 isDefault=true，未设 default 返回 null 走 meitu-cli 降级）/get default image provider runtime
+  - `getDefaultImageProviderRuntime`: 读取默认生图配置（严格 isDefault=true，未设 default 返回 null 走 meitu-cli 降级），含生图质量 `imageQuality`/get default image provider runtime
   - `listAiProviders`: 提供商列表/list providers
   - `listAiServices(currentUser)` — 合并固定服务目录与数据库点数覆盖 | keywords: 服务管理列表, 固定服务目录, service-management-list, fixed-service-catalog
   - `updateAiServiceCredit(currentUser,serviceCode,creditCost)` — 仅更新既有服务编码的点数 | keywords: 更新服务点数, 固定服务编码, update-service-credit, immutable-service-code
@@ -176,7 +176,10 @@
   - `AdminLoginTicketPayload` — 两步登录票据载荷(typ/uids/exp/iat) | keywords: 登录票据, 候选租户, login-ticket-payload, tenant-candidates
   - `AdminLoginTenantOption` — 登录可选租户项(tenantId 空串为平台端，`isDefault` 标自助注册默认租户「其他」) | keywords: 可选租户, 登录租户选择, login-tenant-option, tenant-selection
   - `AdminLoginPendingApplication` — 登录第一步返回的待审批加入申请（租户名、提交时间） | keywords: 待审批申请, 登录审批提示, login-pending-application, approval-notice
-  - `AdminAiProviderEntity` — AI 提供商配置，`providerCode + modelCategory` 唯一；类别 llm / em / image / video / audio（audio 支持音色克隆及声音设计，创建 / 更新 DTO 与服务端规整同步放行） | keywords: AI提供商配置, 模型类别, ai-provider-entity, model-category
+  - `AdminAiProviderEntity` — AI 提供商配置，`providerCode + modelCategory` 唯一；类别 llm / em / image / video / audio（audio 支持音色克隆及声音设计，创建 / 更新 DTO 与服务端规整同步放行）；image 类别可存 `imageQuality` | keywords: AI提供商配置, 模型类别, ai-provider-entity, model-category
+  - `AI_IMAGE_QUALITIES` / `AiImageQuality` — 生图质量档位 low / medium / high / auto，目前只有 OpenAI gpt-image 作为 `quality` 传给接口 | keywords: 生图质量, 生图成本, image-quality, image-cost
+  - `DEFAULT_AI_IMAGE_QUALITY` — 未配置时的生图质量 medium | keywords: 默认生图质量, 控制成本, default-image-quality, cost-control
+  - `isAiImageQuality(value)` — 判断是否为合法生图质量档位 | keywords: 生图质量校验, 档位判断, image-quality-guard, tier-check
 
 ### services/admin-tenant-switch.spec.ts
 登录后切换租户的单元测试：同账号成员列表、未关联账号的历史成员、签发新会话并吊销旧会话、拒绝当前或未绑定租户。

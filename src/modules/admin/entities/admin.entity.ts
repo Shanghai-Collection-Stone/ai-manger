@@ -111,6 +111,39 @@ export interface AdminSessionEntity {
 }
 
 /**
+ * @description 生图质量档位；目前只有 OpenAI gpt-image 系列会把它作为 `quality` 传给接口，档位越高单张越贵。
+ * @keyword-cn 生图质量, 生图成本
+ * @keyword-en image-quality, image-cost
+ */
+export const AI_IMAGE_QUALITIES = ['low', 'medium', 'high', 'auto'] as const;
+
+/**
+ * @description 生图质量档位类型。
+ * @keyword-cn 生图质量, 质量档位
+ * @keyword-en image-quality, quality-tier
+ */
+export type AiImageQuality = (typeof AI_IMAGE_QUALITIES)[number];
+
+/**
+ * @description 未配置生图质量时使用的档位：medium，避免 auto 默认按高质量出图。
+ * @keyword-cn 默认生图质量, 控制成本
+ * @keyword-en default-image-quality, cost-control
+ */
+export const DEFAULT_AI_IMAGE_QUALITY: AiImageQuality = 'medium';
+
+/**
+ * @description 判断取值是否为合法生图质量档位。
+ * @keyword-cn 生图质量校验, 档位判断
+ * @keyword-en image-quality-guard, tier-check
+ */
+export function isAiImageQuality(value: unknown): value is AiImageQuality {
+  return (
+    typeof value === 'string' &&
+    (AI_IMAGE_QUALITIES as readonly string[]).includes(value)
+  );
+}
+
+/**
  * @description AI提供商配置实体：同一提供商代码按模型类别（llm / em / image / video / audio）各存一条，
  *   audio 是音色类模型（抖音探店的「音色克隆 / 声音设计」节点用）。
  * @keyword-cn AI提供商配置, 模型类别
@@ -131,6 +164,8 @@ export interface AdminAiProviderEntity {
   tokensPerCredit?: number;
   /** 每次物理调用固定计费 Token；空值表示按真实 usage */
   fixedTokensPerCall?: number;
+  /** 生图质量（仅 image 类别，目前只对 OpenAI gpt-image 生效）；空值按 DEFAULT_AI_IMAGE_QUALITY */
+  imageQuality?: AiImageQuality;
   createdAt: Date;
   updatedAt: Date;
 }

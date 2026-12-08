@@ -3,6 +3,7 @@ import { AdminModule } from '../admin/admin.module.js';
 import { AiAgentModule } from '../ai-agent/ai-agent.module.js';
 import { AiBillingModule } from '../ai-billing/ai-billing.module.js';
 import { ArticleLibraryModule } from '../article-library/article-library.module.js';
+import { BehaviorModule } from '../behavior/behavior.module.js';
 import { CanvasModule } from '../canvas/canvas.module.js';
 import { McpFunctionCallModule } from '../function-call/mcp/mcp.module.js';
 import { GalleryModule } from '../gallery/gallery.module.js';
@@ -10,6 +11,7 @@ import { GenerationQueueModule } from '../generation-queue/generation-queue.modu
 import { KnowledgeModule } from '../knowledge/knowledge.module.js';
 import { TodoModule } from '../todo/todo.module.js';
 import { DataSourceModule } from '../data-source/data-source.module.js';
+import { TeamMemoryModule } from '../team-memory/team-memory.module.js';
 import { WorkflowModelModule } from '../workflow-model/workflow-model.module.js';
 import { XhsTopicController } from './controller/xhs-topic.controller.js';
 import { XhsTopicService } from './services/xhs-topic.service.js';
@@ -29,6 +31,7 @@ import { XhsTopicCleanupSettingsService } from './services/xhs-topic-cleanup-set
     AiAgentModule,
     AiBillingModule,
     ArticleLibraryModule,
+    BehaviorModule,
     CanvasModule,
     DataSourceModule,
     GalleryModule,
@@ -36,6 +39,7 @@ import { XhsTopicCleanupSettingsService } from './services/xhs-topic-cleanup-set
     KnowledgeModule,
     McpFunctionCallModule,
     TodoModule,
+    TeamMemoryModule,
     WorkflowModelModule,
   ],
   controllers: [XhsTopicController],

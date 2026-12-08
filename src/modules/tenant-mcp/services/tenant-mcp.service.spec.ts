@@ -36,7 +36,14 @@ function fixture(settings: Record<string, string> = {}) {
     deleteMany: jest.fn(),
     deleteOne: jest.fn().mockResolvedValue({ deletedCount: 1 }),
   };
-  const users = { findOne: jest.fn().mockResolvedValue(owner) };
+  const users = {
+    findOne: jest.fn().mockResolvedValue(owner),
+    find: jest.fn(() => ({
+      sort: () => ({
+        limit: () => ({ toArray: () => Promise.resolve([owner]) }),
+      }),
+    })),
+  };
   const db = {
     collection: (name: string) =>
       name === 'tenant_mcp_endpoints'
@@ -386,5 +393,92 @@ describe('租户 MCP 密钥和隔离', () => {
       tenantId: f.tenantId,
       endpointId: f.endpointId,
     });
+  });
+});
+
+describe('密钥的网盘身份：谁生成用谁的', () => {
+  it('管理员密钥的网盘身份就是创建人；旧密钥指定过的成员照旧生效', async () => {
+    const f = fixture();
+    const plain = await f.service.createKey(f.tenantId, f.endpointId, f.owner, {
+      name: 'bot',
+      permissions: ['memory_overview'],
+    });
+    const stored = f.keys.insertOne.mock.calls[0][0];
+    expect(stored).not.toHaveProperty('driveMemberId');
+    expect(plain.key.createdBy).toBe(f.owner._id.toHexString());
+    f.keys.findOne.mockResolvedValue(stored);
+    expect(
+      await f.service.authenticate(f.endpointId, `Bearer ${plain.secret}`),
+    ).toMatchObject({
+      driveMemberId: f.owner._id.toHexString(),
+      permissions: ['memory_overview'],
+    });
+
+    const memberId = new ObjectId().toHexString();
+    f.keys.findOne.mockResolvedValue({ ...stored, driveMemberId: memberId });
+    expect(
+      await f.service.authenticate(f.endpointId, `Bearer ${plain.secret}`),
+    ).toMatchObject({
+      userId: f.owner._id.toHexString(),
+      driveMemberId: memberId,
+    });
+  });
+
+  it('不能再把网盘身份指定成别人，只能改回创建人', async () => {
+    const f = fixture();
+    const keyId = new ObjectId().toHexString();
+    await expect(
+      f.service.updateKey(f.tenantId, f.endpointId, keyId, {
+        driveMemberId: new ObjectId().toHexString(),
+      }),
+    ).rejects.toThrow('MCP_DRIVE_MEMBER_RETIRED');
+    await f.service.updateKey(f.tenantId, f.endpointId, keyId, {
+      driveMemberId: null,
+    });
+    expect(
+      f.keys.findOneAndUpdate.mock.calls[0][1].$set.driveMemberId,
+    ).toBeNull();
+  });
+
+  it('成员个人链接的系统入口不能在后台 MCP 里改、删或建密钥', async () => {
+    const f = fixture();
+    f.endpoints.findOne.mockResolvedValue({
+      _id: new ObjectId(f.endpointId),
+      tenantId: f.tenantId,
+      enabled: true,
+      purpose: 'drive-personal',
+    });
+    await expect(
+      f.service.createKey(f.tenantId, f.endpointId, f.owner, {
+        name: 'bot',
+        permissions: [],
+      }),
+    ).rejects.toThrow('MCP_PERSONAL_ENDPOINT');
+    await expect(
+      f.service.deleteEndpoint(f.tenantId, f.endpointId),
+    ).rejects.toThrow('MCP_PERSONAL_ENDPOINT');
+    expect(f.keys.insertOne).not.toHaveBeenCalled();
+    expect(f.keys.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('管理列表带上可选的成员', async () => {
+    const f = fixture();
+    f.endpoints.find.mockReturnValue({
+      sort: () => ({ toArray: () => Promise.resolve([]) }),
+    });
+    f.keys.find.mockReturnValue({
+      sort: () => ({ toArray: () => Promise.resolve([]) }),
+    });
+    const list = await f.service.list(f.tenantId);
+    expect(list.personal).toEqual({ enabled: true, links: 0 });
+    expect(list.members).toEqual([
+      expect.objectContaining({
+        id: f.owner._id.toHexString(),
+        username: 'owner',
+      }),
+    ]);
+    expect(list.tools.filter((tool) => tool.group === '团队记忆')).toHaveLength(
+      22,
+    );
   });
 });

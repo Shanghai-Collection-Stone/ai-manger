@@ -13,14 +13,22 @@ import {
 import type {
   DouyinEditPlan,
   DouyinTopicEntity,
+  DouyinKitPlan,
   DouyinVideoTemplate,
 } from '../entities/douyin-workbench.entity.js';
 import { DouyinShotConcatService } from './douyin-shot-concat.service.js';
+import { DouyinVideoFxService } from './douyin-video-fx.service.js';
+import { DouyinVideoSceneService } from './douyin-video-scene.service.js';
+import { activeSceneTemplate } from './douyin-video-scene-template.js';
+import { readStoreVisitJson } from './douyin-store-visit-planner.service.js';
 import { storeVisitStart } from './douyin-store-visit-continuity.js';
 import {
   buildDirectorBrief,
   directionFingerprint,
+  directorNarrative,
   DOUYIN_DIRECTOR_SYSTEM,
+  DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM,
+  forceLandscapeTemplates,
   listDirectorFrames,
   parseDirectorPlan,
 } from './douyin-video-director.js';
@@ -29,7 +37,11 @@ import {
   type DouyinEditClipInput,
 } from './douyin-video-edit.js';
 import type { DouyinTemplatePlan } from './douyin-video-template.js';
-import { DouyinVideoTemplateService } from './douyin-video-template.service.js';
+import {
+  attachStickerPlans,
+  DouyinVideoTemplateService,
+  keepDrawnStickerPlans,
+} from './douyin-video-template.service.js';
 import { DouyinWorkbenchRepositoryService } from './douyin-workbench-repository.service.js';
 
 type DouyinScope = { tenantId?: string; userId: string };
@@ -37,6 +49,13 @@ type VisionContent = Array<{ type: string; [key: string]: unknown }>;
 
 /** 画面改动后等几秒再规划，连续改图只规划一次 */
 const DIRECTOR_DEBOUNCE_MS = 3000;
+
+/**
+ * @description AI 导演单次回复的输出上限：8 段逐段规划（运镜、画面动态、模板、贴纸、转场）加素材包设计，JSON 约 4～6 千 token，留足余量。
+ * @keyword-cn 导演输出上限, 防截断
+ * @keyword-en director-max-tokens, avoid-truncation
+ */
+export const DOUYIN_DIRECTOR_MAX_TOKENS = 12000;
 /** 「规划中」超过这么久还没结束（服务重启丢了定时器）就当作卡住，下次触发时重做 */
 const DIRECTOR_STALE_MS = 5 * 60 * 1000;
 
@@ -58,6 +77,8 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
     private readonly repository: DouyinWorkbenchRepositoryService,
     private readonly templates: DouyinVideoTemplateService,
     private readonly shotConcat: DouyinShotConcatService,
+    private readonly fx: DouyinVideoFxService,
+    private readonly scenes: DouyinVideoSceneService,
   ) {}
 
   /**
@@ -114,9 +135,12 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
     scope: DouyinScope,
   ): Promise<string> {
     try {
-      return (await this.describeMaterial(topicId, material, scope)).description;
+      return (await this.describeMaterial(topicId, material, scope))
+        .description;
     } catch (error) {
-      this.logger.warn(`草稿素材识别暂不可用 ${material.type}#${material.id}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(
+        `草稿素材识别暂不可用 ${material.type}#${material.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return '';
     }
   }
@@ -165,6 +189,7 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
           fingerprint,
           shots: current?.shots ?? {},
           note: current?.note,
+          music: current?.music,
           updatedAt: new Date(),
         },
         scope,
@@ -181,6 +206,40 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
         `[schedule] topic=${topicId} 触发导演规划失败: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /**
+   * @description 「全部重新生成」前重新规划：先把规划状态置为规划中（流水线看到会等它规划完再出片），再在后台按现在的规则强制重新规划
+   *   版式模板、运镜和贴纸（等同用户点「AI 重新规划」），不然旧规划（比如以前判的「不套模板」）会原样带进重新生成的成片。
+   *   没有可看的首帧时不动；规划失败记成失败，流水线照常按已有运镜出片。
+   * @keyword-cn 重新生成前重新规划, 全部重来
+   * @keyword-en replan-before-restart, restart-replan
+   * @param topicId 子选题（脚本）ID。
+   * @param scope 租户用户作用域。
+   */
+  async replanBeforeRestart(
+    topicId: number,
+    scope: DouyinScope,
+  ): Promise<void> {
+    const topic = await this.repository.get(topicId, scope);
+    if (!topic || topic.kind !== 'child') return;
+    const frames = listDirectorFrames(topic);
+    if (!frames.length) return;
+    clearTimeout(this.timers.get(topicId));
+    this.timers.delete(topicId);
+    await this.repository.setVideoDirection(
+      topicId,
+      {
+        status: 'planning',
+        fingerprint: directionFingerprint(frames),
+        shots: topic.videoDirection?.shots ?? {},
+        note: topic.videoDirection?.note,
+        music: topic.videoDirection?.music,
+        updatedAt: new Date(),
+      },
+      scope,
+    );
+    void this.run(topicId, scope, { force: true }).catch(() => undefined);
   }
 
   /**
@@ -234,13 +293,24 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
       const topic = await this.requireChild(topicId, scope);
       const frames = listDirectorFrames(topic);
       fingerprint = directionFingerprint(frames);
-      const images = await Promise.all(
-        frames.map((frame) => this.templates.toVisionImage(frame.url)),
+      const [images, landscape] = await Promise.all([
+        Promise.all(
+          frames.map((frame) => this.templates.toVisionImage(frame.url)),
+        ),
+        Promise.all(
+          frames.map((frame) => this.templates.isLandscapeImage(frame.url)),
+        ),
+      ]);
+      // 成片是竖屏，横图段一律套上下模板
+      const landscapeKeys = new Set(
+        frames.filter((_, index) => landscape[index]).map((frame) => frame.key),
       );
       const storeVisit = topic.productionMode === 'store-visit';
-      // 从脚本开始的脚本画面不是门店实拍，按分镜的创意视频规划，运镜不收进原图
+      // 从脚本开始的脚本不称门店，按分镜的说法规划；但画面同样只能往图里收（见 buildDirectorBrief 的 inFrame）
       const fromStore =
         storeVisit && storeVisitStart(topic.storeVisit) === 'store';
+      // 已定的预设版式模板（写脚本时 AI 挑的或用户选的）：告诉导演按它的气质写标题，不再选风格
+      const template = storeVisit ? activeSceneTemplate(topic) : undefined;
       const content: VisionContent = [
         {
           type: 'text',
@@ -253,6 +323,19 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
             storeName: storeVisit ? topic.storeVisit?.storeName : undefined,
             prompt: String(options.prompt ?? '').trim() || undefined,
             frames,
+            inFrame: storeVisit,
+            landscapeKeys,
+            scenes: storeVisit,
+            ...(storeVisit ? { narrative: directorNarrative(topic.scriptStyle) } : {}),
+            ...(storeVisit && template
+              ? {
+                  template: {
+                    name: template.name,
+                    description: template.description,
+                    scriptHint: template.scriptHint,
+                  },
+                }
+              : {}),
           }),
         },
       ];
@@ -266,16 +349,33 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
           { type: 'image_url', image_url: { url } },
         );
       });
-      const plan = parseDirectorPlan(
-        await this.ask(
+      // 探店：按杂志 / 满屏 / 宫格版式规划（本地排版，不出 AI 素材）；分镜沿用模板与素材包
+      const system = storeVisit
+        ? DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM
+        : DOUYIN_DIRECTOR_SYSTEM;
+      // 回复解析不出 JSON（被截断或夹了别的内容）时再问一次；还不行就记日志，按兜底规划继续，不让出片卡住
+      let reply = await this.ask(
+        scope,
+        'douyin-workbench.video-direction',
+        system,
+        content,
+      );
+      if (!Object.keys(readStoreVisitJson(reply)).length) {
+        this.logger.warn(
+          `[run] topic=${topicId} 导演回复解析不出 JSON（${reply.length} 字），重试一次`,
+        );
+        reply = await this.ask(
           scope,
           'douyin-workbench.video-direction',
-          DOUYIN_DIRECTOR_SYSTEM,
+          system,
           content,
-        ),
-        frames,
-        fromStore,
-      );
+        );
+        if (!Object.keys(readStoreVisitJson(reply)).length)
+          this.logger.warn(
+            `[run] topic=${topicId} 导演回复仍解析不出 JSON（${reply.length} 字），按兜底规划继续: ${reply.slice(-200)}`,
+          );
+      }
+      const plan = parseDirectorPlan(reply, frames);
       const latest = await this.requireChild(topicId, scope);
       if (directionFingerprint(listDirectorFrames(latest)) !== fingerprint)
         return latest;
@@ -286,21 +386,42 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
           fingerprint,
           shots: plan.shots,
           note: plan.note || undefined,
+          music: plan.music ?? topic.videoDirection?.music,
           updatedAt: new Date(),
         },
         scope,
       );
       if (!written) return null;
-      await this.applyTemplatePlan(
-        written,
-        plan.template,
-        scope,
-        plan.templates,
-      );
+      if (storeVisit) {
+        // 探店：按导演定的版式本地排字（店名、标题、小字、宫格标签），排版失败不挡出片，合成前会再排
+        await this.scenes
+          .apply(written, { brand: plan.brand, style: plan.style }, scope)
+          .catch((error: unknown) =>
+            this.logger.warn(
+              `[run] topic=${topicId} 排版失败: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+      } else {
+        const forced = forceLandscapeTemplates(
+          plan.template,
+          options.force
+            ? plan.templates
+            : keepDrawnStickerPlans(written, plan.templates),
+          landscapeKeys,
+          topic.title,
+        );
+        await this.applyTemplatePlan(
+          written,
+          forced.plan,
+          scope,
+          forced.segmentPlans,
+          plan.kit,
+        );
+      }
       const current = await this.requireChild(topicId, scope);
       if (directionFingerprint(listDirectorFrames(current)) !== fingerprint)
         return current;
-      return await this.repository.setVideoDirection(
+      const ready = await this.repository.setVideoDirection(
         topicId,
         {
           ...written.videoDirection!,
@@ -309,6 +430,21 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
         },
         scope,
       );
+      if (!storeVisit) {
+        // 不套模板的段在后台补贴纸层，不挡出片
+        void this.templates.fillStickers(topicId, scope);
+        // 导演点名的 AI 动效素材在后台由视频模型生成，好了拼接时叠上
+        void this.fx.fill(topicId, scope);
+      }
+      // 用户没自己选背景音乐时，按导演定的风格自动配一首（曲库空时什么都不做，拼接前会再试）
+      void this.shotConcat
+        .ensureAutoMusic(topicId, scope)
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `[run] topic=${topicId} 自动配乐失败: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      return ready;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.logger.warn(`[run] topic=${topicId} 导演规划失败: ${detail}`);
@@ -324,6 +460,7 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
               fingerprint,
               shots: current.videoDirection?.shots ?? {},
               note: current.videoDirection?.note,
+              music: current.videoDirection?.music,
               error: 'AI 导演规划失败，可以点「AI 重新规划」再试',
               updatedAt: new Date(),
             },
@@ -339,7 +476,8 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
   }
 
   /**
-   * @description 用户手改的模板保留；按各段计划生成独立模板，无段需要时停用；失败保存可重试的规划。
+   * @description 用户手改的模板保留（只记下新的贴纸设计）；否则用整条共用的素材包在本地给每段排标题、卖点和贴纸（横图上下模板、竖图满屏叠加），
+   *   不再逐段 AI 出模板图；排版失败时停用并写明原因，各段贴纸设计照常记下。
 
    * @keyword-cn 按规划处理模板, 自动起模板
    * @keyword-en apply-template-plan, auto-template
@@ -353,40 +491,25 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
     plan: DouyinTemplatePlan,
     scope: DouyinScope,
     segmentPlans: Record<string, DouyinTemplatePlan> = {},
+    kitPlan?: DouyinKitPlan,
   ): Promise<DouyinTopicEntity | null> {
     const current = topic.videoTemplate;
-    if (current?.source === 'user') return null;
-    const now = new Date();
-    if (
-      !plan.useTemplate &&
-      !Object.values(segmentPlans).some((item) => item.useTemplate)
-    ) {
-      const declined: DouyinVideoTemplate = current
-        ? {
-            ...current,
-            enabled: false,
-            reason: plan.reason || current.reason,
-            source: 'ai',
-            updatedAt: now,
-          }
-        : {
-            enabled: false,
-            window: plan.window,
-            aspectRatio: plan.aspectRatio,
-            title: plan.title,
-            sellingPoints: plan.sellingPoints,
-            style: plan.style,
-            reason: plan.reason || undefined,
-            source: 'ai',
-            updatedAt: now,
-          };
-      return await this.repository.setVideoTemplate(topic.id, declined, scope);
+    if (current?.source === 'user') {
+      // 用户改过的模板不覆盖，只记下导演新给的贴纸设计
+      if (Object.values(segmentPlans).some((item) => item.sticker))
+        await this.repository.setVideoTemplate(
+          topic.id,
+          attachStickerPlans(current, topic, segmentPlans),
+          scope,
+        );
+      return null;
     }
+    const now = new Date();
     const planned: DouyinVideoTemplate = {
       enabled: true,
       window: plan.window,
       aspectRatio: plan.aspectRatio,
-      title: plan.title,
+      title: plan.title || topic.title,
       subtitle: plan.subtitle || undefined,
       sellingPoints: plan.sellingPoints,
       cta: plan.cta || undefined,
@@ -396,23 +519,40 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
       updatedAt: now,
     };
     try {
-      return await this.templates.applyTemplate(
+      // 素材包排版：整条一套 AI 素材，各段的标题 / 卖点在本地排，横图套上下模板、竖图满屏叠加
+      return await this.templates.applyKitLayout(
         topic,
-        planned,
+        { ...planned, kit: current?.kit, variants: current?.variants },
         scope,
         segmentPlans,
+        kitPlan,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(
         `[applyTemplatePlan] topic=${topic.id} 模板图生成失败: ${message}`,
       );
-      // 没有实拍图、模型不能改图是主动拒绝，记成停用并写明原因，不保留「已启用但没图」的模板
+      // 每段重试、借用后仍一张模板图都没有：停用并写明原因（界面提示重新生成模板），不保留「已启用但没图」的模板；
+      // 各段贴纸设计照常记下，之后由 fillStickers 补贴纸层，成片至少有装饰
       return await this.repository.setVideoTemplate(
         topic.id,
-        error instanceof BadRequestException
-          ? { ...planned, enabled: false, reason: message }
-          : planned,
+        attachStickerPlans(
+          error instanceof BadRequestException
+            ? { ...planned, enabled: false, reason: message }
+            : {
+                ...planned,
+                enabled: false,
+                error: `模板图生成失败（${message || 'AI 出图服务出错'}）`,
+                // 带上旧的分段（一律按不套），已经画好的贴纸层能沿用，不用重画
+                variants: Object.fromEntries(
+                  Object.entries(current?.variants ?? {}).map(
+                    ([key, variant]) => [key, { ...variant, enabled: false }],
+                  ),
+                ),
+              },
+          topic,
+          segmentPlans,
+        ),
         scope,
       );
     }
@@ -467,13 +607,16 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
       WORKFLOW_NODES.douyinWorkbench.think,
     );
     const result = await this.agentService.runWithMessages({
-      callOption: { signal: AbortSignal.timeout(2 * 60 * 1000) },
+      // 逐段规划 JSON 较长，给足输出时间
+      callOption: { signal: AbortSignal.timeout(4 * 60 * 1000) },
       config: {
         ...toWorkflowLlmConfig(node),
         tenantId: scope.tenantId,
         temperature: 0.3,
         nonStreaming: true,
         noPostHook: true,
+        // 8 段的逐段规划 JSON 远超 2048 token（MiniMax 走 Anthropic 兼容协议时的默认上限），截断后整份解析不出来
+        maxTokens: DOUYIN_DIRECTOR_MAX_TOKENS,
         billingContext: {
           tenantId: scope.tenantId,
           userId: scope.userId,

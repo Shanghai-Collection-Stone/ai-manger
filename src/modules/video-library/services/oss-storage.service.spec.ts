@@ -20,6 +20,7 @@ describe('OssStorageService', () => {
     'OSS_VIDEO_MAX_BYTES',
     'OSS_POSTER_MAX_BYTES',
     'OSS_SIGNATURE_EXPIRE_SECONDS',
+    'NETDISK_MAX_FILE_BYTES',
   ];
   const saved: Record<string, string | undefined> = {};
 
@@ -187,5 +188,48 @@ describe('OssStorageService', () => {
     );
     expect(ticket.formFields.OSSAccessKeyId).toBe('admin-ak');
     expect(ticket.key.startsWith('videos/video/platform/')).toBe(true);
+  });
+
+  it('网盘场景默认单文件 1GB，可由 NETDISK_MAX_FILE_BYTES 覆盖，对象键在 drive 目录下', () => {
+    const service = new OssStorageService();
+    expect(service.maxBytesOf('drive')).toBe(1024 * 1024 * 1024);
+    process.env.NETDISK_MAX_FILE_BYTES = '2048';
+    expect(service.maxBytesOf('drive')).toBe(2048);
+    const ticket = service.createUploadTicket({
+      scene: 'drive',
+      fileName: '报告.pdf',
+      tenantId: 't1',
+    });
+    expect(ticket.key).toMatch(
+      /^video-library\/drive\/t1\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.pdf$/,
+    );
+    const policy = decodePolicy(ticket.formFields.policy);
+    expect(policy.conditions).toContainEqual(['content-length-range', 0, 2048]);
+  });
+
+  it('签名下载链接：V1 URL 签名覆盖到期时间与下载文件名', () => {
+    const service = new OssStorageService();
+    const url = new URL(
+      service.signedGetUrl('drive/t1/a.pdf', 600, { downloadName: '报告.pdf' }),
+    );
+    expect(url.origin + url.pathname).toBe(
+      'https://demo-bucket.oss-cn-hangzhou.aliyuncs.com/drive/t1/a.pdf',
+    );
+    const expires = url.searchParams.get('Expires') as string;
+    expect(Number(expires) - Math.floor(Date.now() / 1000)).toBeGreaterThan(
+      590,
+    );
+    const disposition = url.searchParams.get('response-content-disposition');
+    expect(disposition).toBe(
+      "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf",
+    );
+    const expected = createHmac('sha1', 'sk-test')
+      .update(
+        `GET\n\n\n${expires}\n/demo-bucket/drive/t1/a.pdf?response-content-disposition=${disposition}`,
+        'utf8',
+      )
+      .digest('base64');
+    expect(url.searchParams.get('Signature')).toBe(expected);
+    expect(url.searchParams.get('OSSAccessKeyId')).toBe('ak-test');
   });
 });

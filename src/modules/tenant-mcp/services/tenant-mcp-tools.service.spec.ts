@@ -24,6 +24,9 @@ jest.mock('../../xhs-topic/services/xhs-topic-repository.service.js', () => ({
 jest.mock('./tenant-mcp-douyin-tools.service.js', () => ({
   TenantMcpDouyinToolsService: class {},
 }));
+jest.mock('./tenant-mcp-drive-tools.service.js', () => ({
+  TenantMcpDriveToolsService: class {},
+}));
 
 /** @keyword-en mcp-tools-fixture, tenant-isolation */
 function toolsFixture() {
@@ -119,6 +122,7 @@ function toolsFixture() {
           : tasks,
   };
   const douyin = { execute: jest.fn().mockResolvedValue({ ok: true }) };
+  const drive = { execute: jest.fn().mockResolvedValue({ drive: true }) };
   const service = new TenantMcpToolsService(
     db as never,
     libraries as never,
@@ -128,10 +132,12 @@ function toolsFixture() {
     topics as never,
     new ConfigService({ APP_URL: 'https://example.test' }),
     douyin as never,
+    drive as never,
   );
   return {
     service,
     douyin,
+    drive,
     principal,
     libraries,
     articles,

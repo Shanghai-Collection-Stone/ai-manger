@@ -60,7 +60,13 @@ export class NetdiskController {
    * @keyword-cn 获取网盘根端点
    */
   @RequirePermission('read', 'Netdisk')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    }),
+  )
   @Get('root')
   async getRoot(@Req() req: AdminRequest, @Query() query: DiskRootQueryDto) {
     const root = await this.netdiskService.getRoot(
@@ -93,7 +99,13 @@ export class NetdiskController {
    * @keyword-cn 列节点端点
    */
   @RequirePermission('read', 'Netdisk')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    }),
+  )
   @Get('nodes')
   async listNodes(@Req() req: AdminRequest, @Query() query: ListNodesQueryDto) {
     const nodes = await this.netdiskService.listNodes(this.requireUser(req), {
@@ -110,7 +122,13 @@ export class NetdiskController {
    * @keyword-cn 创建文件夹端点
    */
   @RequirePermission('create', 'Netdisk')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    }),
+  )
   @Post('folders')
   async createFolder(@Req() req: AdminRequest, @Body() body: CreateFolderDto) {
     const node = await this.netdiskService.createFolder(
@@ -163,11 +181,13 @@ export class NetdiskController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    const { node, absPath } = await this.netdiskService.getFileForDownload(
-      this.requireUser(req),
-      id,
-    );
-    res.download(absPath, node.name);
+    const { node, absPath, redirectUrl } =
+      await this.netdiskService.getFileForDownload(this.requireUser(req), id);
+    if (redirectUrl) {
+      res.redirect(302, redirectUrl);
+      return;
+    }
+    res.download(absPath as string, node.name);
   }
 
   /**
@@ -176,7 +196,13 @@ export class NetdiskController {
    * @keyword-cn 重命名节点端点
    */
   @RequirePermission('update', 'Netdisk')
-  @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    }),
+  )
   @Patch('nodes/:id')
   async renameNode(
     @Req() req: AdminRequest,

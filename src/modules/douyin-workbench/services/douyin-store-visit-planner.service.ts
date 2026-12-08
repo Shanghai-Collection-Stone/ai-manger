@@ -27,6 +27,7 @@ import type {
 } from '../entities/douyin-store-visit-store.entity.js';
 import {
   DOUYIN_SCRIPT_STYLES,
+  scriptNarrativeOf,
   type DouyinAutopilotRepairAction,
   type DouyinStoreVisitAutopilot,
   type DouyinStoreVisitSceneImage,
@@ -57,6 +58,10 @@ import { storeVisitStart } from './douyin-store-visit-continuity.js';
 import { STORE_VISIT_SCENE_IMAGES_PER_SPOT } from './douyin-store-visit-rules.js';
 import { toSceneImage } from './douyin-segment-image.service.js';
 import { DouyinVideoDirectorService } from './douyin-video-director.service.js';
+import {
+  loadSceneTemplates,
+  sceneTemplateCatalog,
+} from './douyin-video-scene-template.js';
 import {
   DouyinStoryboardImageService,
   type StoryboardImageCandidate,
@@ -891,6 +896,8 @@ export class DouyinStoreVisitPlannerService {
   /**
    * @description 从门店开始时先询问并确认门店，从脚本开始则直接写通用创作方案；默认沿用人物音色，未指定时保持未指定。
    *   显式 keepCast=false 才提供人物音色建议，台词由下一步单独生成。
+   *   这条脚本还没有预设版式模板、也还没排过版时，顺带让模型看预设模板清单挑一个明显合适的（从门店开始按门店品类与氛围，从脚本开始按题材），
+   *   挑中的直接记到 `storeVisit.sceneTemplate` 并在结果里带回 `sceneTemplate`；已有模板的不再挑。
    * @keyword-cn AI写探店脚本, 按自检意见改
    * @keyword-en write-store-visit-script, revise-by-review
    */
@@ -932,6 +939,13 @@ export class DouyinStoreVisitPlannerService {
       context.topic.scriptStyle in DOUYIN_SCRIPT_STYLES
         ? DOUYIN_SCRIPT_STYLES[context.topic.scriptStyle]
         : undefined;
+    const narrative = scriptNarrativeOf(context.topic.scriptStyle);
+    // 还没定版式模板、也还没排过版时才挑，已经定好的样子不因重写脚本而变
+    const templates =
+      !context.topic.storeVisit?.sceneTemplate && !context.topic.videoScenes
+        ? loadSceneTemplates()
+        : [];
+    const templateField = templates.length ? ',"template":""' : '';
     const system = [
       scriptFirst
         ? '你是抖音短视频编导。先读【引用知识】，写出一份有具体内容、可编辑的创作脚本正文，后续才根据它生成台词。'
@@ -943,17 +957,28 @@ export class DouyinStoreVisitPlannerService {
         : `脚本是编导方案，不是口播台词，不要把正文写成可以直接朗读的对白。画面只安排资料中实际有、拍得到的内容。${STORE_VISIT_MATERIAL_FIRST_RULE}`,
       STORE_VISIT_SELLING_POINT_RULE,
       style ? `整体调性保持「${style.label}」：${style.tone}。` : '',
+      narrative.narrative
+        ? `${narrative.narrative}正文的开场、中段、结尾按这个讲法组织，卖点和事实照样要有依据，只是不按清单念。`
+        : '',
       keepCast
         ? '沿用当前出镜方式、人物和音色，只修改脚本正文。未指定人物或音色就保持未指定，不自行推荐或生成声音，不生成分段台词。'
         : `同时决定 presenter 是否开头出镜，personaId 只能选候选中有形象图的人物，无候选则不出镜。voiceId 从音色库选，${STORE_VISIT_VOICE_PICK_RULE}voicePrompt 写年龄、男女声、音色和语速，personaReason、voiceReason 简述理由。`,
+      templates.length
+        ? `另看用户消息里的预设版式模板（成片的视觉包装：底色、相框、标题字体与贴纸，不影响正文写法），${scriptFirst ? '按这条脚本的题材与气质' : '按门店的品类与氛围、这条脚本的气质'}判断有没有明显合适的：合适就在 template 填它的 ID，不合适填空字符串，不要为了填而硬套。`
+        : '',
       keepCast
-        ? '只输出 JSON：{"script":"完整脚本正文，分段用换行"}'
-        : '只输出 JSON：{"script":"完整脚本正文，分段用换行","presenter":true,"personaId":数字或null,"personaReason":"","voiceId":"","voiceReason":"","voicePrompt":""}',
-    ].join('\n');
+        ? `只输出 JSON：{"script":"完整脚本正文，分段用换行"${templateField}}`
+        : `只输出 JSON：{"script":"完整脚本正文，分段用换行","presenter":true,"personaId":数字或null,"personaReason":"","voiceId":"","voiceReason":"","voicePrompt":""${templateField}}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
     const user = [
       `选题：${context.topic.title}；母选题：${context.motherTitle}`,
       context.knowledge || '母选题没有引用知识，只使用已有资料。',
       context.storeText,
+      templates.length
+        ? `预设版式模板（ID｜名字｜适合｜描述）：\n${sceneTemplateCatalog(templates)}`
+        : '',
       input.prompt
         ? `补充要求：${String(input.prompt).trim().slice(0, 500)}`
         : '',
@@ -1019,7 +1044,19 @@ export class DouyinStoreVisitPlannerService {
           presenter,
           hint: input.prompt,
         });
-    return { script, presenter, ...cast, review };
+    const picked = typeof raw.template === 'string' ? raw.template.trim() : '';
+    const sceneTemplate =
+      templates.some((item) => item.id === picked) &&
+      (await this.repository.adoptStoreVisitSceneTemplate(topicId, picked, scope))
+        ? picked
+        : undefined;
+    return {
+      script,
+      presenter,
+      ...cast,
+      review,
+      ...(sceneTemplate ? { sceneTemplate } : {}),
+    };
   }
 
   /**
@@ -1249,6 +1286,7 @@ export class DouyinStoreVisitPlannerService {
       topic.scriptStyle && topic.scriptStyle in DOUYIN_SCRIPT_STYLES
         ? DOUYIN_SCRIPT_STYLES[topic.scriptStyle]
         : undefined;
+    const narrative = scriptNarrativeOf(topic.scriptStyle);
     const personaBrief = buildPersonaScriptBrief(persona);
     const voice = COSYVOICE_PRESET_VOICES.find(
       (item) => item.voiceId === topic.storeVisit?.voiceId,
@@ -1262,9 +1300,11 @@ export class DouyinStoreVisitPlannerService {
       '【接回脚本主题】脚本正文给出全片主题、已知事实和叙事走向。用素材细节把本段接回主题，换一种口吻讲，避免照抄脚本句子。脚本设想的道具或动作没出现在本镜头里，就改用镜头里实际有的细节，正文写到的事实可以留到更合适的段。',
       '【关联弱也照样写】用素材的动作、情绪或节奏做过渡，别只复述故事，也别逐项念素材说明。例如湖面暮色可以接成「像湖面这样静一拍，下一秒就把掌声送给小寿星。」孩子围着球网可以接成「球网边一围满，孩子们的派对就热闹起来了。」只参考这种接法，细节从当前镜头取。',
       '【核实事实】店名、项目、人数、价格和套餐依据脚本、引用知识与门店资料，引用知识里的必提内容和禁用词照办。未经证实的画面可做转场，不能说成门店实景。可见细节缺失时，用已知主题写口播，不猜测画面。',
-      scriptFirst
-        ? '【叙事】开场点题，中间每段推进一个要点，结尾收束或邀请互动。'
-        : '【叙事】开场可带已知店名，中间每段推进一个卖点，结尾给出有依据的行动指引。',
+      narrative.narrative
+        ? narrative.narrative
+        : scriptFirst
+          ? '【叙事】开场点题，中间每段推进一个要点，结尾收束或邀请互动。'
+          : '【叙事】开场可带已知店名，中间每段推进一个卖点，结尾给出有依据的行动指引。',
       existing.length
         ? '保留现有镜头编号、顺序与素材。保留段的台词只用于衔接，按本次任务要求提交镜头。'
         : '',
@@ -1278,7 +1318,7 @@ export class DouyinStoreVisitPlannerService {
         : '',
       presenterNow
         ? '使用已选出镜人物的口吻，开头用第一人称。'
-        : '使用统一的画外音口吻。',
+        : (narrative.speaker ?? '使用统一的画外音口吻。'),
       personaBrief,
       style ? `整体调性保持「${style.label}」，${style.tone}。` : '',
       '【口播】像真人聊天，每段约 15～40 字。delivery 只写配音语气、重音和停顿。台词不带编号、动作括注或 Markdown。',

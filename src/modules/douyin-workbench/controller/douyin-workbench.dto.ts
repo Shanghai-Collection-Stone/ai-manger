@@ -19,12 +19,14 @@ import {
 } from 'class-validator';
 import {
   DOUYIN_FACE_MASK_STYLES,
+  DOUYIN_SCENE_STYLES,
   DOUYIN_SCRIPT_STYLES,
   DOUYIN_STORE_VISIT_MOTIONS,
   DOUYIN_STORE_VISIT_STARTS,
   DOUYIN_STORE_VISIT_TEMPLATES,
   DOUYIN_TEMPLATE_ASPECT_RATIOS,
   type DouyinFaceMaskStyle,
+  type DouyinSceneStyle,
   type DouyinStoreVisitMotion,
   type DouyinStoreVisitStart,
   type DouyinStoreVisitTemplate,
@@ -521,6 +523,33 @@ export class DouyinStoreVisitSegmentDto {
   @IsString()
   @MaxLength(40)
   delivery?: string;
+
+  /** 导演模式：这句台词由哪个角色说（角色 ID），空为旁白 */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,40}$/)
+  speaker?: string;
+
+  /** 导演模式：这一场同框的角色 ID，最多 3 个 */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @IsString({ each: true })
+  @Matches(/^[A-Za-z0-9_-]{1,40}$/, { each: true })
+  cast?: string[];
+
+  /** 导演模式：直接用的实拍片段保留原声、不配音 */
+  @IsOptional()
+  @IsBoolean()
+  keepAudio?: boolean;
+
+  /** 保留原声的实拍片段截取秒数 */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(30)
+  clipSeconds?: number;
 }
 
 /**
@@ -878,6 +907,23 @@ export class GenerateDouyinShotImageDto {
   @IsString()
   @MaxLength(1000)
   prompt?: string;
+}
+
+/**
+ * @description 校验换成片的版式风格或预设模板：`style` 只认内置风格，`template` 是预设模板 ID（`scene-templates/` 里的文件名，小写字母、数字与连字符）；
+ *   两样都给时以模板为准，都不给由服务端拒绝。
+ * @keyword-cn 换风格参数, 版式风格, 预设模板
+ * @keyword-en set-scene-style-dto, scene-style, scene-template
+ */
+export class SetDouyinSceneStyleDto {
+  @IsOptional()
+  @IsIn(DOUYIN_SCENE_STYLES)
+  style?: DouyinSceneStyle;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9][a-z0-9-]{1,39}$/)
+  template?: string;
 }
 
 /**
@@ -1525,4 +1571,400 @@ export class SaveDouyinStoreVisitVoiceAnchorDto {
   @IsInt()
   @Min(1)
   videoId!: number;
+}
+
+/**
+ * @description 校验导演模式的媒体引用：图库图片或视频库视频，带素材说明与时长。
+ * @keyword-cn 导演素材参数
+ * @keyword-en drama-media-dto
+ */
+export class DouyinDramaMediaDto {
+  @IsIn(['image', 'video'])
+  type!: 'image' | 'video';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  id!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  url?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  coverUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  description?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(36000)
+  durationSeconds?: number;
+}
+
+/**
+ * @description 校验角色音色：音色 ID 与来源、配音引擎、服务商与模型（录音克隆后由服务端返回，前端原样带回）。
+ * @keyword-cn 角色音色参数
+ * @keyword-en cast-voice-dto
+ */
+export class DouyinDramaVoiceDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9._:-]{1,120}$/)
+  voiceId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  voiceName?: string;
+
+  @IsOptional()
+  @IsIn(['clone', 'preset', 'design'])
+  voiceSource?: 'clone' | 'preset' | 'design';
+
+  @IsOptional()
+  @IsIn(['cosyvoice', 'qwen3-tts'])
+  speechEngine?: 'cosyvoice' | 'qwen3-tts';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  voiceProviderId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  voiceModel?: string;
+}
+
+/**
+ * @description 校验导演模式的一个角色：名字、身份性格、人物库角色或形象照、外貌、音色或声音描述、实拍片段。
+ * @keyword-cn 角色参数, 预录人物
+ * @keyword-en cast-member-dto, prerecorded-character
+ */
+export class DouyinDramaCastDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  id?: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(20)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  role?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  personaId?: number;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DouyinDramaMediaDto)
+  face?: DouyinDramaMediaDto;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  look?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DouyinDramaVoiceDto)
+  voice?: DouyinDramaVoiceDto;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  voicePrompt?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaMediaDto)
+  footage?: DouyinDramaMediaDto[];
+}
+
+/**
+ * @description 校验导演模式的一章大纲：ID、标题与梗概（章节对应的子选题由服务端维护）。
+ * @keyword-cn 章节大纲参数
+ * @keyword-en chapter-outline-dto
+ */
+export class DouyinDramaChapterDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(600)
+  summary?: string;
+}
+
+/**
+ * @description 新建导演项目：项目名（母选题标题）、主题与剧情（都可以之后再写）。
+ * @keyword-cn 新建导演项目参数
+ * @keyword-en create-drama-dto
+ */
+export class CreateDouyinDramaDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  title!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  theme?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  plot?: string;
+}
+
+/**
+ * @description 保存导演项目：主题、剧情、风格、角色表与章节大纲，没传的字段不改。
+ * @keyword-cn 保存导演项目参数
+ * @keyword-en save-drama-project-dto
+ */
+export class SaveDouyinDramaDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  theme?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  plot?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  style?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaCastDto)
+  cast?: DouyinDramaCastDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaChapterDto)
+  chapters?: DouyinDramaChapterDto[];
+}
+
+/**
+ * @description 校验一句对白：说话人（角色 ID，空为旁白）、台词与念法。
+ * @keyword-cn 对白参数
+ * @keyword-en dialogue-line-dto
+ */
+export class DouyinDramaLineDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  speaker?: string;
+
+  @IsString()
+  @MaxLength(120)
+  text!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  delivery?: string;
+}
+
+/**
+ * @description 校验流程图节点数据：场景（标题、地点、动作、对白、保留原声）、人物（角色 ID）或素材（媒体引用），按节点类型取用。
+ * @keyword-cn 流程图节点数据参数
+ * @keyword-en graph-node-data-dto
+ */
+export class DouyinDramaNodeDataDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  setting?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  action?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaLineDto)
+  lines?: DouyinDramaLineDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  keepAudio?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  castId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DouyinDramaMediaDto)
+  media?: DouyinDramaMediaDto;
+}
+
+/**
+ * @description 校验流程图节点：ID、类型、坐标与数据。
+ * @keyword-cn 流程图节点参数
+ * @keyword-en graph-node-dto
+ */
+export class DouyinDramaNodeDto {
+  @IsString()
+  @MaxLength(40)
+  id!: string;
+
+  @IsIn(['scene', 'character', 'material'])
+  type!: 'scene' | 'character' | 'material';
+
+  @Type(() => Number)
+  @IsNumber()
+  x!: number;
+
+  @Type(() => Number)
+  @IsNumber()
+  y!: number;
+
+  @ValidateNested()
+  @Type(() => DouyinDramaNodeDataDto)
+  data!: DouyinDramaNodeDataDto;
+}
+
+/**
+ * @description 校验流程图连线：两端节点与种类（服务端按节点类型重新判断种类与规则）。
+ * @keyword-cn 流程图连线参数
+ * @keyword-en graph-edge-dto
+ */
+export class DouyinDramaEdgeDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  id?: string;
+
+  @IsString()
+  @MaxLength(40)
+  from!: string;
+
+  @IsString()
+  @MaxLength(40)
+  to!: string;
+
+  @IsOptional()
+  @IsIn(['next', 'cast', 'material'])
+  kind?: 'next' | 'cast' | 'material';
+}
+
+/**
+ * @description 保存一章的流程图：最多 60 个节点、160 条连线。
+ * @keyword-cn 保存流程图参数
+ * @keyword-en save-drama-graph-dto
+ */
+export class SaveDouyinDramaGraphDto {
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaNodeDto)
+  nodes!: DouyinDramaNodeDto[];
+
+  @IsArray()
+  @ArrayMaxSize(160)
+  @ValidateNested({ each: true })
+  @Type(() => DouyinDramaEdgeDto)
+  edges!: DouyinDramaEdgeDto[];
+}
+
+/**
+ * @description AI 编剧排章节大纲：想要几章（缺省由 AI 定，最多 12 章）与补充要求。
+ * @keyword-cn AI编剧大纲参数
+ * @keyword-en screenwriter-outline-dto
+ */
+export class WriteDouyinDramaOutlineDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  chapterCount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  requirement?: string;
+}
+
+/**
+ * @description AI 编剧写一章：补充要求（例如「多一点反转」）。
+ * @keyword-cn AI编剧写章节参数
+ * @keyword-en screenwriter-chapter-dto
+ */
+export class WriteDouyinDramaChapterDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  requirement?: string;
+}
+
+/**
+ * @description AI 画场景图：画哪一场（场景节点 ID）与补充描述。
+ * @keyword-cn AI画场景参数
+ * @keyword-en drama-scene-image-dto
+ */
+export class GenerateDouyinDramaSceneImageDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,40}$/)
+  sceneId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  prompt?: string;
 }

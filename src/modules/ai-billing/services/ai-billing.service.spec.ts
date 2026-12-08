@@ -206,3 +206,157 @@ describe('AiBillingService.refundService', () => {
     expect(fake.serviceUsages.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe('AiBillingService 生图用量记录', () => {
+  const provider = {
+    providerCode: 'openai',
+    model: 'gpt-image-2',
+    modelCategory: 'image' as const,
+    tokensPerCredit: 1000,
+    fixedTokensPerCall: 5000,
+  };
+  const tokens = { inputTokens: 300, outputTokens: 4000, totalTokens: 4300 };
+  const detail = {
+    quality: 'medium',
+    size: '1536x2048',
+    inputTextTokens: 100,
+    inputImageTokens: 200,
+    outputImageTokens: 4000,
+  };
+
+  /**
+   * @description 组装带有限额度租户的计费服务，并返回用量集合的 mock。
+   * @keyword-cn 生图计费测试装配, 有限额度租户
+   * @keyword-en image-billing-fixture, finite-tenant
+   */
+  function setup(tenantCredit = 10) {
+    const fake = createFakeDb();
+    fake.tenants.findOne.mockResolvedValue({
+      _id: TENANT_ID,
+      credit: tenantCredit,
+      creditUnits: tenantCredit * CREDIT_UNIT_SCALE,
+    });
+    const usages = (
+      fake.db.collection('ai_usage_records') as unknown as {
+        updateOne: jest.Mock;
+      }
+    ).updateOne;
+    usages.mockResolvedValue({ upsertedCount: 1, modifiedCount: 1 });
+    return { fake, usages, service: buildService(fake.db) };
+  }
+
+  it('服务级已扣费的链路里生图只记一条 serviceBilled 流水，不预扣不扣费', async () => {
+    const { fake, usages, service } = setup();
+
+    await service.runWithServiceBilling(async () => {
+      await service.beginImageCall({
+        callId: 'img-1',
+        context: {
+          tenantId: TENANT_ID.toHexString(),
+          source: 'canvas-overlay-generate',
+        },
+        provider,
+      });
+      await service.completeImageCall('img-1', tokens, detail);
+    });
+
+    expect(usages).toHaveBeenNthCalledWith(
+      1,
+      { callId: 'img-1' },
+      {
+        $setOnInsert: expect.objectContaining({
+          modality: 'image',
+          serviceBilled: true,
+          reservedUnits: 0,
+          chargedUnits: 0,
+          source: 'canvas-overlay-generate',
+        }),
+      },
+      { upsert: true },
+    );
+    expect(usages).toHaveBeenNthCalledWith(
+      2,
+      { callId: 'img-1', status: 'started' },
+      {
+        $set: expect.objectContaining({
+          status: 'succeeded',
+          chargedUnits: 0,
+          billedTokens: 5000,
+          tokenSource: 'fixed',
+          inputTokens: 300,
+          outputTokens: 4000,
+          actualTotalTokens: 4300,
+          imageDetail: detail,
+        }),
+      },
+    );
+    expect(fake.tenants.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(fake.transactions.insertOne).not.toHaveBeenCalled();
+  });
+
+  it('只记录的流水解析租户失败时不抛错，业务照常', async () => {
+    const { usages, service } = setup();
+
+    await expect(
+      service.runWithServiceBilling(async () => {
+        await service.beginImageCall({
+          callId: 'img-2',
+          context: {},
+          provider,
+        });
+        await service.completeImageCall('img-2', tokens, detail);
+      }),
+    ).resolves.toBeUndefined();
+    expect(usages).not.toHaveBeenCalled();
+  });
+
+  it('只记录的流水结算写库失败时不抛错', async () => {
+    const { usages, service } = setup();
+    usages
+      .mockResolvedValueOnce({ upsertedCount: 1 })
+      .mockRejectedValueOnce(new Error('MONGO_DOWN'));
+
+    await expect(
+      service.runWithServiceBilling(async () => {
+        await service.beginImageCall({
+          callId: 'img-3',
+          context: { tenantId: TENANT_ID.toHexString() },
+          provider,
+        });
+        await service.completeImageCall('img-3', tokens, detail);
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('普通生图写入真实用量与明细，扣费仍按固定 Token', async () => {
+    const { usages, service } = setup(-1);
+
+    await service.beginImageCall({
+      callId: 'img-4',
+      context: { tenantId: TENANT_ID.toHexString() },
+      provider,
+    });
+    await service.completeImageCall('img-4', tokens, detail);
+
+    expect(usages).toHaveBeenNthCalledWith(
+      1,
+      { callId: 'img-4' },
+      {
+        $setOnInsert: expect.not.objectContaining({ serviceBilled: true }),
+      },
+      { upsert: true },
+    );
+    expect(usages).toHaveBeenNthCalledWith(
+      2,
+      { callId: 'img-4', status: 'started' },
+      {
+        $set: expect.objectContaining({
+          billedTokens: 5000,
+          tokenSource: 'fixed',
+          actualTotalTokens: 4300,
+          imageDetail: detail,
+        }),
+      },
+    );
+  });
+});

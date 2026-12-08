@@ -20,6 +20,7 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "compress:local-image": "node scripts/compress-local-image.mjs",
     "seed:douyin-music": "node src/modules/douyin-music/seed/seed-douyin-music.mjs",
+    "copy:douyin-music": "node src/modules/douyin-music/seed/copy-douyin-music.mjs",
     "validate:dashboard-config": "node scripts/validate-dashboard-config.mjs",
     "simulate:publish": "node src/modules/article-library/scripts/simulate-publish.mjs",
     "repair:xhs-topic-id": "node src/modules/article-library/scripts/backfill-xhs-topic-id.mjs",
@@ -31,7 +32,6 @@
     "migration:create": "migrate-mongo create"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.30.0",
     "@casl/ability": "6.7.3",
     "@grpc/grpc-js": "^1.14.4",
     "@grpc/proto-loader": "^0.8.1",
@@ -45,6 +45,7 @@
     "@langchain/mcp-adapters": "^1.0.0",
     "@langchain/openai": "^1.2.8",
     "@larksuiteoapi/node-sdk": "^1.56.1",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@nestjs/common": "^11.1.9",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.1.9",
@@ -67,6 +68,7 @@
     "rxjs": "^7.8.2",
     "sharp": "^0.34.5",
     "undici": "^7.16.0",
+    "yaml": "^2.9.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

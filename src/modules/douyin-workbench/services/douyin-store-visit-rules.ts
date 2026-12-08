@@ -179,6 +179,19 @@ export function toStoreVisitSegmentsPayload(
       ...(!segment.sceneVideoId && segment.visualSource
         ? { visualSource: segment.visualSource }
         : {}),
+      // 导演模式：说话人、同框角色与保留原声的实拍
+      ...(segment.speaker ? { speaker: segment.speaker } : {}),
+      ...(!segment.sceneVideoId && segment.cast?.length
+        ? { cast: segment.cast.slice(0, 3) }
+        : {}),
+      ...(segment.sceneVideoId && segment.keepAudio
+        ? {
+            keepAudio: true,
+            ...(Number(segment.clipSeconds) > 0
+              ? { clipSeconds: Number(segment.clipSeconds) }
+              : {}),
+          }
+        : {}),
     }))
     .filter(
       (segment) =>

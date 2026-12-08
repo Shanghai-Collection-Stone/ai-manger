@@ -35,9 +35,10 @@ AI Agent模块：使用DeepAgent统一封装多模型对话能力与子代理流
   - `resolveAvailableDefaultImageRuntime`: 解析可用默认生图运行时（无完整配置返回null）/resolve available default image runtime
   - `runAiCoverGenerateTool`: AI封面生成工具入口（传 `runtimeOverride` 时用工作流节点指定的提供商与模型，缺 Key 抛 `IMAGE_API_KEY_NOT_CONFIGURED:<provider>`，失败直接抛错不降级 meitu；否则默认模型与meitu复用同一最终prompt；请求底图编辑时优先走runtime编辑；runtime 返回 IMAGE_*_EDIT/GENERATE_FAILED 或 IMAGE_PROVIDER_NOT_SUPPORTED 时自动降级 meitu-cli）/ai cover generate tool
   - **`imageGenDispatcher`**: 生图专用 undici dispatcher(实例字段)。headersTimeout/bodyTimeout=15 分钟覆盖 undici 默认 5 分钟。**代理**: 生图 fetch 显式传 dispatcher 会覆盖 `enableProxyFromEnv` 设的全局 dispatcher,故本 dispatcher 自行叠加代理 —— 复用 `shared/network/proxy.ts` 的 `resolveProxyUriFromEnv()` 读 .env 统一代理配置(DEV_PROXY_ENABLED/DEV_HTTPS_PROXY 或 PROXY_ENABLED/HTTPS_PROXY),**不另开独立环境变量**。有代理→ProxyAgent(长超时),无代理→Agent(长超时直连)。constructor 启动 log 只记录代理状态并隐藏代理地址/image gen dispatcher reusing unified env proxy
-  - `generateImageByRuntime`: 按默认提供商执行生图/图片编辑并返回图片。已对接 gemini / doubao(ark) / openai / shuyan。数眼智能走同步 `POST /v1/images/generations`，使用官方允许的 3:4 尺寸 `1728x2304`，兼容 `data[0].url` 与 `b64_json` 并立即持久化；当前官方通用图像文档只有文生图，带底图时明确拒绝，不会忽略底图静默降级。doubao/ark 文生图与图生图共用 /images/generations（无 /images/edits），图生图通过 body 的 image 字段传单字符串（URL 或 data:<mime>;base64,<b64>）；provider size 固定为 3:4 官方推荐像素 `1728x2304`。openai gpt-image-1/2：文生图 POST /images/generations、图生图 POST /images/edits（multipart, image=底图二进制，n=1）；provider size 不再跟随调用方输入，gpt-image-2 使用精确 3:4 `1536x2048`，gpt-image-1 使用其支持的竖版 `1024x1536`。**fetch 双层超时机制**: AbortSignal.timeout(10 分钟) + 实例级 `imageGenDispatcher` (undici Agent, headersTimeout/bodyTimeout=15 分钟) 覆盖 Node fetch 默认 undici 5 分钟 headersTimeout(否则 gpt-image 生图常在 5min 抛 `HeadersTimeoutError: UND_ERR_HEADERS_TIMEOUT`)；捕获 undici "fetch failed" 时把 error.cause 序列化(ConnectTimeoutError/SocketError/ENOTFOUND/CertificateError 等)落日志并抛 IMAGE_OPENAI_EDIT_NETWORK/IMAGE_OPENAI_GENERATE_NETWORK/generate image by configured runtime
+  - `generateImageByRuntime`: 按默认提供商执行生图/图片编辑并返回图片。已对接 gemini / doubao(ark) / openai / shuyan。数眼智能走同步 `POST /v1/images/generations`，使用官方允许的 3:4 尺寸 `1728x2304`，兼容 `data[0].url` 与 `b64_json` 并立即持久化；当前官方通用图像文档只有文生图，带底图时明确拒绝，不会忽略底图静默降级。doubao/ark 文生图与图生图共用 /images/generations（无 /images/edits），图生图通过 body 的 image 字段传单字符串（URL 或 data:<mime>;base64,<b64>）；provider size 固定为 3:4 官方推荐像素 `1728x2304`。openai gpt-image-1/2：文生图 POST /images/generations、图生图 POST /images/edits（multipart, image=底图二进制，n=1）；provider size 不再跟随调用方输入，gpt-image-2 使用精确 3:4 `1536x2048`，gpt-image-1 使用其支持的竖版 `1024x1536`；gpt-image 系列按提供商配置 `imageQuality` 传 `quality`（未配置用 `medium`，避免官方默认 auto 多按高质量出图；配成 `auto` 时不传该参数，兼容不认 quality 的中转站），日志行带 `quality=`。**fetch 双层超时机制**: AbortSignal.timeout(10 分钟) + 实例级 `imageGenDispatcher` (undici Agent, headersTimeout/bodyTimeout=15 分钟) 覆盖 Node fetch 默认 undici 5 分钟 headersTimeout(否则 gpt-image 生图常在 5min 抛 `HeadersTimeoutError: UND_ERR_HEADERS_TIMEOUT`)；捕获 undici "fetch failed" 时把 error.cause 序列化(ConnectTimeoutError/SocketError/ENOTFOUND/CertificateError 等)落日志并抛 IMAGE_OPENAI_EDIT_NETWORK/IMAGE_OPENAI_GENERATE_NETWORK/generate image by configured runtime
   - `formatFetchCause`: 递归序列化 fetch error.cause 为可读字符串，定位 DNS/TLS/socket/连接超时类失败/format fetch error cause
   - `isTransientFetchError(e, causeStr)`: 判定 fetch 抛错是否为可重试的瞬时网络错误（socket 断开/连接重置/连接超时/DNS 抖动），排除 AbortError 与 headers 超时/transient fetch error detection
+  - `readOpenAiImageUsage(json, request)`: 读取 OpenAI 生图响应的 `usage`（输入文字 / 图片 Token、输出 Token，gpt-image-1 输出无分项时全部算图片 Token），连同实际请求的质量与尺寸整理成计费流水的 `imageDetail` 并打 `[ai-cover][openai] usage` 日志；中转站去掉 usage 时只保留质量与尺寸 | keywords: 生图用量解析, 生图明细, openai-image-usage-parse, image-usage-detail
   - `fetchImageWithRetry(endpoint, initFactory, label, maxRetries=2)`: 对生图 fetch 按瞬时网络错误做指数退避重试，每次重试用 initFactory 重建 RequestInit（FormData/Blob body 消费后不可复用）/retry image fetch on transient socket error
   - `buildMeituEditPrompt`: 构建图生图编辑提示词（按 `kind` 选规格：`cover` 追加无字封面底图硬约束，主副标题只用于主题理解和构图留白，禁止把任何文字烧进图片；`inner` 改用内页 8 条规格——少文字、重内容、文字克制、装饰克制，禁止封面化营销包装；`includeSystemPrompt=false` 时只返回用户本次提示词不叠加任何系统规格。识别度规则放宽、版权例外同前）/build meitu image edit prompt with hard constraints, inner-page-spec, system-prompt-toggle
   - `resolveMeituEditableBaseImage`: 匹配可编辑底图（优先调用方传入候选）/resolve meitu editable base image
@@ -70,6 +71,12 @@ Anthropic 协议聊天模型兼容层，`buildLLM` 对 minimax / anthropic / cla
   - `completionWithRetry(request, options)` — 非流式请求后校验 content；为空时 warn 记录原始响应，补发最多 2 次（base_resp 为鉴权 1004 / 余额 1008 / 输入违规 1026 / 超长 1039 / 参数 2013 时不补发），仍为空抛 `AI_PROVIDER_EMPTY_RESPONSE` | keywords: 空响应重试, 响应校验, empty-content-retry, response-validation
   - `readProviderStatus(response)` — 读取 `base_resp.status_code / status_msg` | keywords: 厂商状态码, base_resp解析, provider-status-code, base-resp-parse
 
+### agent-openai-image-usage.spec.ts
+OpenAI 生图用量解析单测。
+- **关键词**: openai-image-usage-test, 生图用量解析测试
+- **函数**:
+  - `readUsage(json, request)` — 以最小 this 调用私有 `readOpenAiImageUsage`，不构造整套 AgentService 依赖 | keywords: 生图用量解析测试, 私有方法调用, openai-image-usage-test, private-method-call
+
 ### agent.types.ts
 类型定义。
 - **关键词**: types, ephemeral-run
@@ -94,3 +101,5 @@ Anthropic 协议聊天模型兼容层，`buildLLM` 对 minimax / anthropic / cla
 ### agent.enums.ts
 枚举定义。
 - **关键词**: enums
+
+- `AgentConfig.maxTokens`（2026-12-01）：可选的单次输出上限，`buildLLM` 透传给 ChatAnthropic / AnthropicCompat（`maxTokens`）、ChatOpenAI 与 Kimi（`maxTokens`）、Gemini（`maxOutputTokens`）；不传保持各家默认。注意 LangChain 的 ChatAnthropic 默认只有 2048，走 Anthropic 兼容协议的 MiniMax 长 JSON 会被截断，需要长输出的调用要显式设。

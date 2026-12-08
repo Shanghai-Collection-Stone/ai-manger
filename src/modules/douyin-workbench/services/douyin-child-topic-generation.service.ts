@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
@@ -19,8 +20,15 @@ import {
 } from '../../workflow-model/services/workflow-model.service.js';
 import { WORKFLOW_NODES } from '../../workflow-model/entities/workflow-model.entity.js';
 import { KnowledgeService } from '../../knowledge/services/knowledge.service.js';
+import { MemoryPreferenceService } from '../../team-memory/services/memory-preference.service.js';
+import {
+  loadSceneTemplates,
+  sceneTemplateCatalog,
+  type DouyinSceneTemplate,
+} from './douyin-video-scene-template.js';
 import {
   DOUYIN_SCRIPT_STYLES,
+  scriptNarrativeOf,
   type DouyinGenerationJobProgress,
   type DouyinScriptDraft,
   type DouyinScriptStyle,
@@ -29,7 +37,7 @@ import {
 } from '../entities/douyin-workbench.entity.js';
 
 type DouyinScope = { tenantId?: string; userId: string };
-type DouyinScriptPlanItem = { title: string; angle: string };
+type DouyinScriptPlanItem = { title: string; angle: string; template?: string };
 type ProgressReporter = (progress: DouyinGenerationJobProgress) => void;
 type ScriptLlm = Awaited<ReturnType<AgentService['buildLLM']>>;
 type ScriptPersona = Parameters<typeof buildPersonaScriptBrief>[0];
@@ -307,23 +315,47 @@ export function reviewStoreVisitLines(input: {
  * @keyword-cn 脚本规划结构, LLM自主数量
  * @keyword-en script-plan-schema, llm-decided-count
  */
+const ZDouyinScriptPlanItem = z.object({
+  title: z
+    .string()
+    .describe('可直接进入短视频分镜生成的中文脚本标题，2-100 字'),
+  angle: z
+    .string()
+    .describe(
+      '这条脚本的切入角度、目标人群与核心看点，一两句话，后面写口播稿时照着它写',
+    ),
+});
+const ZDouyinScriptPlanItems = '本轮新脚本，3-12 条，按母题覆盖范围自主决定条数；各条角度明显不同，不与已有题目重复';
 const ZDouyinScriptPlan = z.object({
+  items: z.array(ZDouyinScriptPlanItem).describe(ZDouyinScriptPlanItems),
+});
+
+/**
+ * @description 从脚本开始时的规划结构：每条再带一个预设版式模板 ID（从给出的模板清单里挑气质明显合适的，都不合适留空）。
+ * @keyword-cn 规划带模板, 预设模板匹配
+ * @keyword-en script-plan-with-template, template-match
+ */
+const ZDouyinScriptPlanWithTemplate = z.object({
   items: z
     .array(
-      z.object({
-        title: z
-          .string()
-          .describe('可直接进入短视频分镜生成的中文脚本标题，2-100 字'),
-        angle: z
+      ZDouyinScriptPlanItem.extend({
+        template: z
           .string()
           .describe(
-            '这条脚本的切入角度、目标人群与核心看点，一两句话，后面写口播稿时照着它写',
+            '这条脚本成片用的预设版式模板 ID：只从给出的模板清单里选气质和题材明显合适的一个；都不合适就填空字符串，不要硬套',
           ),
       }),
     )
-    .describe(
-      '本轮新脚本，3-12 条，按母题覆盖范围自主决定条数；各条角度明显不同，不与已有题目重复',
-    ),
+    .describe(ZDouyinScriptPlanItems),
+});
+
+/**
+ * @description 解析规划结果用的宽松结构：模板字段可有可无、类型不对也不影响整批标题（模型漏写 template 时照常出脚本，只是不带模板）。
+ * @keyword-cn 宽松解析规划, 模板可缺
+ * @keyword-en lenient-plan-parse, optional-template
+ */
+const ZDouyinScriptPlanParsed = z.object({
+  items: z.array(ZDouyinScriptPlanItem.extend({ template: z.unknown().optional() })),
 });
 
 /**
@@ -356,6 +388,7 @@ export class DouyinChildTopicGenerationService {
     private readonly repository: DouyinWorkbenchRepositoryService,
     private readonly workflowModels: WorkflowModelService,
     private readonly knowledge: KnowledgeService,
+    @Optional() private readonly preferences?: MemoryPreferenceService,
   ) {}
 
   /**
@@ -408,6 +441,8 @@ export class DouyinChildTopicGenerationService {
     const storeVisit = input.productionMode === 'store-visit';
     // 统一流程从脚本开始：仍写创作脚本正文（后面拆台词、配画面），但不按探店写、不提门店
     const scriptFirst = storeVisit && input.start === 'script';
+    // 探店两种起点都在规划时把预设版式模板清单交给模型，每条看有没有合适的（从门店开始按门店品类与氛围挑，从脚本开始按题材挑）
+    const templates = storeVisit ? loadSceneTemplates() : [];
     const brief = this.buildSystemPrompt({
       storeVisit,
       scriptFirst,
@@ -421,6 +456,11 @@ export class DouyinChildTopicGenerationService {
         context.knowledgeIds,
         scope,
       ),
+      // 成员的个人偏好（团队记忆「偏好/脚本选择」「偏好/编辑习惯」，本人可关）
+      preferences: await this.preferences?.promptSection(scope, [
+        'script',
+        'editing',
+      ]),
     });
     const llm = await this.buildScriptLlm(scope);
 
@@ -429,6 +469,7 @@ export class DouyinChildTopicGenerationService {
       brief,
       context.existingTitles,
       storeVisit && !scriptFirst,
+      templates,
     );
     if (items.length < 3) {
       const more = await this.planScripts(
@@ -436,6 +477,7 @@ export class DouyinChildTopicGenerationService {
         brief,
         [...context.existingTitles, ...items.map((item) => item.title)],
         storeVisit && !scriptFirst,
+        templates,
       );
       items = [...items, ...more].slice(0, 12);
     }
@@ -476,7 +518,16 @@ export class DouyinChildTopicGenerationService {
     );
     const drafts = items.flatMap((item, index) => {
       const script = scripts[index];
-      return script ? [{ key: randomUUID(), title: item.title, script }] : [];
+      return script
+        ? [
+            {
+              key: randomUUID(),
+              title: item.title,
+              script,
+              ...(item.template ? { sceneTemplate: item.template } : {}),
+            },
+          ]
+        : [];
     });
     if (!drafts.length) {
       // 一条都没写出来时优先报真实原因（如额度不足），而不是笼统的「没写完」
@@ -748,12 +799,18 @@ export class DouyinChildTopicGenerationService {
         platformScope: !scope.tenantId,
       },
     };
+    const narrative: ReturnType<typeof scriptNarrativeOf> = storeVisit
+      ? scriptNarrativeOf(topic.scriptStyle)
+      : {};
     const voiceRules = [
       personaBrief
         ? '出镜人是固定的预设人物，台词必须是这个人物的第一人称、语气一致：\n' +
           personaBrief
         : '',
       style ? `整体调性保持「${style.label}」：${style.tone}。` : '',
+      narrative.narrative
+        ? `${narrative.narrative}上面【结构】的开场和结尾按这个讲法改写：店名可以晚一点出现，结尾的下单引导换成贴合这种讲法的一句邀请；报价、团购等事实照样只用资料里的。`
+        : '',
     ];
 
     if (!storeVisit) {
@@ -971,10 +1028,14 @@ export class DouyinChildTopicGenerationService {
     style: DouyinScriptStyle | undefined;
     platformPrompt: string;
     knowledge?: string;
+    preferences?: string;
   }): string {
     const personaBrief = buildPersonaScriptBrief(input.persona);
+    const narrative: ReturnType<typeof scriptNarrativeOf> = input.storeVisit
+      ? scriptNarrativeOf(input.style)
+      : {};
     const styleBrief = input.style
-      ? `本次统一风格：${DOUYIN_SCRIPT_STYLES[input.style].label} —— ${DOUYIN_SCRIPT_STYLES[input.style].tone}。每条脚本都按这个风格写。`
+      ? `本次统一风格：${DOUYIN_SCRIPT_STYLES[input.style].label} —— ${DOUYIN_SCRIPT_STYLES[input.style].tone}。每条脚本都按这个风格写。${narrative.narrative ? `\n${narrative.narrative}开场、中段、结尾按这个讲法组织，卖点和事实照样要有依据。` : ''}`
       : '';
     return [
       input.storeVisit && input.scriptFirst
@@ -989,6 +1050,7 @@ export class DouyinChildTopicGenerationService {
         personaBrief ? `出镜人物设定（全部脚本共用）：\n${personaBrief}` : '',
         styleBrief,
         input.knowledge ?? '',
+        input.preferences ?? '',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -1062,6 +1124,7 @@ export class DouyinChildTopicGenerationService {
    * @param brief 创作背景。
    * @param takenTitles 不能再用的标题（已有题目与之前规划过的）。
    * @param storeVisit 是否探店脚本（探店规划 3 至 6 条、切入角度写目标人群与这家店的看点）。
+   * @param templates 可选的预设版式模板（探店脚本时给）：有就把清单交给模型，每条挑一个气质明显合适的（从门店开始时看门店品类与氛围），挑的不在清单里按没挑处理。
    * @returns {Promise<DouyinScriptPlanItem[]>} 去重后的规划，最多 12 条。
    */
   private async planScripts(
@@ -1069,12 +1132,20 @@ export class DouyinChildTopicGenerationService {
     brief: string,
     takenTitles: string[],
     storeVisit = false,
+    templates: readonly DouyinSceneTemplate[] = [],
   ): Promise<DouyinScriptPlanItem[]> {
+    const withTemplates = templates.length > 0;
     const output = await llm
-      .withStructuredOutput(ZDouyinScriptPlan, {
-        name: 'douyin_workbench_plan_scripts',
-        method: 'functionCalling',
-      })
+      .withStructuredOutput(
+        // 两份结构只差 template 一个字段，按带模板的类型调用，下面再按实际用的结构校验
+        (withTemplates
+          ? ZDouyinScriptPlanWithTemplate
+          : ZDouyinScriptPlan) as typeof ZDouyinScriptPlanWithTemplate,
+        {
+          name: 'douyin_workbench_plan_scripts',
+          method: 'functionCalling',
+        },
+      )
       .invoke(
         [
           new SystemMessage(brief),
@@ -1087,14 +1158,27 @@ export class DouyinChildTopicGenerationService {
                 ? '每条给出标题和一两句切入角度（目标人群 + 这家店的核心看点），这一步不写脚本正文。'
                 : '每条给出标题和一两句切入角度（目标人群 + 核心看点），这一步不写口播正文。',
               `以下标题已被使用，不能重复：${takenTitles.join('；') || '无'}`,
-            ].join('\n'),
+              withTemplates
+                ? [
+                    '',
+                    '预设版式模板（成片的视觉包装：底色、相框、标题字体与贴纸，不影响正文写法）：',
+                    sceneTemplateCatalog(templates),
+                    storeVisit
+                      ? '每条按门店的品类与氛围（看引用知识里的门店资料）、标题和角度判断有没有明显合适的模板：合适就在 template 填它的 ID，不合适填空字符串，不要为了填而硬套；不同条可以用同一个模板。'
+                      : '每条按标题、角度与题材判断有没有明显合适的模板：合适就在 template 填它的 ID，不合适填空字符串，不要为了填而硬套；不同条可以用同一个模板。',
+                  ].join('\n')
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
           ),
         ],
         this.agentService.buildNoStreamInvokeOption(),
       );
     const used = new Set(takenTitles.map((title) => title.toLocaleLowerCase()));
+    const known = new Set(templates.map((template) => template.id));
     const items: DouyinScriptPlanItem[] = [];
-    for (const raw of ZDouyinScriptPlan.safeParse(output).data?.items ?? []) {
+    for (const raw of ZDouyinScriptPlanParsed.safeParse(output).data?.items ?? []) {
       const title = String(raw.title ?? '')
         .replace(/\s+/g, ' ')
         .trim()
@@ -1102,11 +1186,13 @@ export class DouyinChildTopicGenerationService {
       const key = title.toLocaleLowerCase();
       if (title.length < 2 || used.has(key)) continue;
       used.add(key);
+      const template = typeof raw.template === 'string' ? raw.template.trim() : '';
       items.push({
         title,
         angle: String(raw.angle ?? '')
           .trim()
           .slice(0, 300),
+        ...(known.has(template) ? { template } : {}),
       });
       if (items.length >= 12) break;
     }

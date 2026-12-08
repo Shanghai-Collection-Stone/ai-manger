@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { Collection, Db, ObjectId } from 'mongodb';
 import { randomUUID } from 'crypto';
@@ -9,6 +9,8 @@ import type {
   ArticleUpdateInput,
 } from '../entities/article.entity.js';
 import type { ArticlePublishStatus } from '../entities/article-library.entity.js';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
+import { clipBehaviorText } from '../../behavior/behavior.constants.js';
 
 /**
  * @title 文章服务 Article Service
@@ -27,6 +29,7 @@ export class ArticleService {
   constructor(
     @Inject('DS_MONGO_DB') db: Db,
     private readonly moduleRef: ModuleRef,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.articles = db.collection<ArticleEntity>('articles');
     this.counters = db.collection<{ _id: string; seq: number }>('counters');
@@ -155,6 +158,24 @@ export class ArticleService {
     if (doc.publishStatus === 'published') {
       await this.notifyCrawlSchedule(doc, doc.publishStatus);
     }
+    // 入库的是用户认可的终稿；文章库里存的 userId 是用户名，埋点按用户名换算
+    void this.behavior?.record({
+      actor: { tenantId: doc.tenantId, username: doc.userId },
+      type: 'xhs.article.save',
+      channel: doc.source === 'mcp' ? 'mcp' : 'web',
+      subject: `article:${doc.id}`,
+      data: {
+        articleId: doc.id,
+        libraryId: doc.libraryId,
+        topicId: articleTopicId(doc),
+        source: doc.source,
+        title: doc.title,
+        text: clipBehaviorText(doc.text, 6000),
+        tags: doc.tags ?? [],
+        imageCount: doc.imageUrls?.length ?? 0,
+        publishStatus: doc.publishStatus,
+      },
+    });
     return doc;
   }
 
@@ -299,6 +320,20 @@ export class ArticleService {
     const updated = res.value ?? null;
     if (updated && current.publishStatus !== status) {
       await this.notifyCrawlSchedule(updated, status);
+      void this.behavior?.record({
+        actor: { tenantId: updated.tenantId, username: updated.userId },
+        type: 'xhs.article.publish',
+        channel: 'system',
+        subject: `article:${updated.id}`,
+        data: {
+          articleId: updated.id,
+          libraryId: updated.libraryId,
+          topicId: articleTopicId(updated),
+          title: updated.title,
+          from: current.publishStatus,
+          to: status,
+        },
+      });
     }
     return updated;
   }
@@ -447,6 +482,21 @@ export class ArticleService {
     if (deleted && current?.publishStatus === 'published') {
       await this.notifyCrawlSchedule(current, 'unpublished');
     }
+    if (deleted && current) {
+      // 文章库是硬删除，删之前的标题与发布状态只留在事件里
+      void this.behavior?.record({
+        actor: { tenantId: current.tenantId, username: current.userId },
+        type: 'xhs.article.delete',
+        subject: `article:${current.id}`,
+        data: {
+          articleId: current.id,
+          libraryId: current.libraryId,
+          topicId: articleTopicId(current),
+          title: current.title,
+          publishStatus: current.publishStatus,
+        },
+      });
+    }
     return deleted;
   }
 
@@ -515,4 +565,14 @@ export class ArticleService {
     });
     return res.modifiedCount === 1;
   }
+}
+
+/**
+ * @description 文章来源子选题 ID（`meta.xhsTopicId`），没有时为 undefined。
+ * @keyword-cn 文章来源选题
+ * @keyword-en article-source-topic
+ */
+function articleTopicId(article: ArticleEntity): number | undefined {
+  const topicId = Number(article.meta?.xhsTopicId);
+  return Number.isInteger(topicId) && topicId > 0 ? topicId : undefined;
 }

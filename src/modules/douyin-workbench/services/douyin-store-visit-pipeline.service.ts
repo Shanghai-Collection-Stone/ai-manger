@@ -22,6 +22,7 @@ import {
   DouyinStoreVisitService,
   matchesStoreVisitRequest,
 } from './douyin-store-visit.service.js';
+import { DouyinVideoDirectorService } from './douyin-video-director.service.js';
 import { DouyinWorkbenchRepositoryService } from './douyin-workbench-repository.service.js';
 
 type DouyinScope = { tenantId?: string; userId: string };
@@ -71,6 +72,7 @@ export class DouyinStoreVisitPipelineService
     @Inject('DS_MONGO_DB') db: Db,
     private readonly repository: DouyinWorkbenchRepositoryService,
     private readonly storeVisit: DouyinStoreVisitService,
+    private readonly director: DouyinVideoDirectorService,
   ) {
     this.operations = db.collection<DouyinOperationEntity>('douyin_operations');
   }
@@ -99,7 +101,7 @@ export class DouyinStoreVisitPipelineService
   }
 
   /**
-   * @description 开始（或接着）一段一段地出片：`restart` 时先清掉各段出片结果（全部重新生成，要求没有分段在跑）；
+   * @description 开始（或接着）一段一段地出片：`restart` 时先清掉各段出片结果（全部重新生成，要求没有分段在跑），并让 AI 导演按现在的规则重新规划；
    *   各段都已出片且不重来时直接置为完成并打开自动拼接，否则置为生成中并立刻推进一次。
    * @keyword-cn 开始导演出片, 全部重新生成
    * @keyword-en start-director-pipeline, restart-all-segments
@@ -128,6 +130,14 @@ export class DouyinStoreVisitPipelineService
           segment.id,
           null,
           scope,
+        );
+      // 按现在的规则重新规划版式、运镜和贴纸；规划中时流水线先等着
+      await this.director
+        .replanBeforeRestart(topicId, scope)
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `[start] topic=${topicId} 重新生成前重新规划失败: ${error instanceof Error ? error.message : String(error)}`,
+          ),
         );
     } else if (segments.every(isStoreVisitSegmentReady)) {
       await this.finish(topicId, { voiceAnchor: options.voiceAnchor }, scope);

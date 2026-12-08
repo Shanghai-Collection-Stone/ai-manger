@@ -2,6 +2,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsISO8601,
   IsOptional,
   IsString,
@@ -29,7 +30,10 @@ export class UpdateMcpEndpointDto {
 
 /** @keyword-en mcp-key-dto, input-validation */
 export class CreateMcpKeyDto extends CreateMcpEndpointDto {
-  @IsArray() @ArrayMaxSize(32) @IsString({ each: true }) permissions!: string[];
+  @IsArray()
+  @ArrayMaxSize(128)
+  @IsString({ each: true })
+  permissions!: string[];
   @IsOptional() @IsISO8601() expiresAt?: string | null;
 }
 
@@ -37,8 +41,12 @@ export class CreateMcpKeyDto extends CreateMcpEndpointDto {
 export class UpdateMcpKeyDto extends UpdateMcpEndpointDto {
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(32)
+  @ArrayMaxSize(128)
   @IsString({ each: true })
   permissions?: string[];
   @IsOptional() @IsISO8601() expiresAt?: string | null;
+  /** 旧密钥指定过别人的网盘身份时传 null 改回创建人；不能再指定成别人(谁生成用谁的) */
+  @IsOptional()
+  @IsIn([null], { message: 'MCP_DRIVE_MEMBER_RETIRED' })
+  driveMemberId?: null;
 }

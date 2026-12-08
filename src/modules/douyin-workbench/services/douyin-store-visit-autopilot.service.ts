@@ -24,6 +24,7 @@ import type {
 import { DouyinChildTopicGenerationService } from './douyin-child-topic-generation.service.js';
 import { COSYVOICE_PRESET_VOICES } from './douyin-cosyvoice.service.js';
 import { DOUYIN_GENERATION_ERROR_MESSAGES } from './douyin-generation-job.service.js';
+import { dramaSegmentSetting, isDramaStart } from './douyin-drama.js';
 import {
   isStoreVisitSegmentReady,
   storeVisitStart,
@@ -763,6 +764,10 @@ export class DouyinStoreVisitAutopilotService
       await this.finishVideo(topic, scope);
       return;
     }
+    if (isDramaStart(setting)) {
+      await this.runDramaStep(topic, scope);
+      return;
+    }
     if (storeVisitStart(setting) !== 'script' && !setting.storeId) {
       // 带上客户写的需求描述与托管要求，脚本或需求里已经确定门店时直接设定，不再问客户
       const brief = await this.loadCustomerBrief(topic);
@@ -1089,6 +1094,75 @@ export class DouyinStoreVisitAutopilotService
       await this.patch(topic, {
         stage: 'voice',
         message: '已沿用人物音色并确认各段念法，准备出片',
+      });
+      return;
+    }
+    await this.finishVideo(topic, scope);
+  }
+
+  /**
+   * @description 导演模式一章的托管：剧本、每句的说话人、画面和角色声音都来自导演台的流程图，托管不写脚本、不拆台词、不换人物，
+   *   只确认镜头排好了、每段有画面、每个说话的人（和旁白）有声音，齐了就交给逐段出片；缺什么就停下来说清楚去哪补。
+   * @keyword-cn 导演模式托管, 章节自动出片
+   * @keyword-en drama-autopilot, chapter-auto-film
+   */
+  private async runDramaStep(
+    topic: DouyinTopicEntity,
+    scope: Scope,
+  ): Promise<void> {
+    const setting = topic.storeVisit || {};
+    const auto = setting.autopilot!;
+    const draft = auto.goal === 'draft';
+    const segments = setting.segments || [];
+    const stop = (stage: DouyinStoreVisitAutopilot['stage'], message: string) =>
+      this.patch(topic, {
+        state: draft ? 'paused' : 'waiting',
+        stage,
+        message,
+      });
+    if (!segments.length || !setting.drama?.arrangedAt) {
+      await stop(
+        'script',
+        '这一章还没排成镜头：回导演台写好场景和对白，点「排成镜头」后再托管',
+      );
+      return;
+    }
+    const pictureless = segments.findIndex(
+      (segment) => !storeVisitSegmentHasMaterial(setting, segment),
+    );
+    if (pictureless >= 0) {
+      await stop(
+        'picture',
+        `第 ${pictureless + 1} 段还没有画面：在这里补一张，或回导演台给这场戏连上图片或实拍再排成镜头`,
+      );
+      return;
+    }
+    const voiceless = segments.findIndex((segment) => {
+      if (segment.keepAudio) return false;
+      const own = dramaSegmentSetting(setting, segment);
+      return !own.voiceId && !own.voicePrompt?.trim();
+    });
+    if (voiceless >= 0) {
+      await stop(
+        'voice',
+        segments[voiceless].speaker
+          ? `第 ${voiceless + 1} 段说话的角色还没有声音：回导演台给他录音克隆或选音色，再排成镜头`
+          : `第 ${voiceless + 1} 段是旁白，还没有旁白音色：在「音色」里给旁白选一个`,
+      );
+      return;
+    }
+    if (draft) {
+      await this.patch(topic, {
+        state: 'done',
+        stage: 'picture',
+        message: '导演台排好的镜头已就绪，可以逐段检查并调整',
+      });
+      return;
+    }
+    if (auto.stage !== 'voice' && auto.stage !== 'make') {
+      await this.patch(topic, {
+        stage: 'voice',
+        message: '镜头与角色声音都来自导演台，准备逐段出片',
       });
       return;
     }

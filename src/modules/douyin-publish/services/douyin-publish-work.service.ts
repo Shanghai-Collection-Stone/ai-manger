@@ -4,9 +4,11 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
 import { Collection, Db, ObjectId } from 'mongodb';
 import {
   extractDouyinUrl,
@@ -42,6 +44,7 @@ export class DouyinPublishWorkService {
     @Inject('DS_MONGO_DB') db: Db,
     private readonly libraries: DouyinPublishLibraryService,
     private readonly workbench: DouyinWorkbenchRepositoryService,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.works = db.collection<DouyinPublishWorkEntity>('douyin_publish_works');
     void this.ensureIndexes();
@@ -130,6 +133,20 @@ export class DouyinPublishWorkService {
       }
       throw error;
     }
+    void this.behavior?.record({
+      actor: scope,
+      type: 'douyin.work.save',
+      subject: `douyin-work:${entity._id.toHexString()}`,
+      data: {
+        workId: entity._id.toHexString(),
+        topicId: entity.topicId,
+        videoId: numericVideoId,
+        title: entity.title,
+        description: entity.description,
+        tags: entity.tags,
+        duration: entity.duration,
+      },
+    });
     return this.toView(entity);
   }
 
@@ -432,6 +449,7 @@ export class DouyinPublishWorkService {
           },
         },
       );
+      this.recordPublished(current, null);
       return;
     }
     if (input.status === 'published') {
@@ -469,6 +487,8 @@ export class DouyinPublishWorkService {
       );
       if (!saved.matchedCount)
         throw new ConflictException('DOUYIN_PUBLISH_VIDEO_ID_CONFLICT');
+      if (current.status !== 'published')
+        this.recordPublished(current, identity.videoId);
       return;
     }
     await this.works.updateOne(
@@ -482,6 +502,30 @@ export class DouyinPublishWorkService {
         },
       },
     );
+  }
+
+  /**
+   * @description 作品发布成功后记一条发布事件（发布人是作品归属人），工作笔记据此挂上抖音的表现数据。
+   * @keyword-cn 记录作品发布
+   * @keyword-en record-work-published
+   */
+  private recordPublished(
+    work: DouyinPublishWorkEntity,
+    douyinVideoId: string | null,
+  ): void {
+    void this.behavior?.record({
+      actor: { tenantId: work.tenantId, userId: work.userId },
+      type: 'douyin.work.publish',
+      channel: 'system',
+      subject: `douyin-work:${work._id.toHexString()}`,
+      data: {
+        workId: work._id.toHexString(),
+        topicId: work.topicId,
+        videoId: Number(work.videoId) || undefined,
+        title: work.title,
+        douyinVideoId,
+      },
+    });
   }
 
   /**

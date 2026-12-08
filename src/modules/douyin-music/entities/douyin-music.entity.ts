@@ -50,7 +50,8 @@ export const DOUYIN_MUSIC_USER_UPLOAD_LIMIT = 50;
 export const DOUYIN_MUSIC_DEFAULT_VOLUME = 25;
 
 /**
- * @description 脚本的背景音乐设置：`trackId` 为 0 表示不用音乐，`updatedAt` 用来判断现有成片是否早于这次改动。
+ * @description 脚本的背景音乐设置：`trackId` 为 0 表示不用音乐，`updatedAt` 用来判断现有成片是否早于这次改动；
+ *   `source` 为 `ai` 表示 AI 导演按脚本自动选的（之后重新规划可以再换），`user`（或旧数据没有该字段）表示用户自己选过，自动选曲不再动它。
  * @keyword-cn 脚本背景音乐, 音乐设置
  * @keyword-en background-music-setting, topic-music
  */
@@ -58,6 +59,7 @@ export interface DouyinBackgroundMusicSetting {
   trackId: number;
   volume: number;
   updatedAt: Date;
+  source?: 'ai' | 'user';
 }
 
 /**

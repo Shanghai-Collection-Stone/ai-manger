@@ -1,5 +1,6 @@
 import {
   DOUYIN_EDIT_TRANSITIONS,
+  DOUYIN_ELEGANT_TRANSITIONS,
   type DouyinEditPlan,
   type DouyinEditTransition,
   type DouyinTopicEntity,
@@ -9,12 +10,18 @@ import {
   listDirectorFrames,
 } from './douyin-video-director.js';
 import { isStoreVisitVisualStart } from './douyin-store-visit-continuity.js';
+import { kitGroupOf } from './douyin-video-kit.js';
+import { DOUYIN_SCENE_STYLE_SPECS } from './douyin-video-scene.js';
+
+/** 字幕卡片段的 `shotId` 后缀，与合成服务的 `DOUYIN_TITLE_CARD_SUFFIX` 一致（避免循环依赖，这里单独写） */
+const TITLE_CARD_SUFFIX = '#card';
 import { readStoreVisitJson } from './douyin-store-visit-planner.service.js';
 
 type SpeechInterval = { start: number; end: number };
 
 /**
- * @description 按当前相邻片段执行出片前转场规划，保留完整视频；素材或顺序变更及接续镜头回退硬切，不看片、不裁剪。
+ * @description 按当前相邻片段执行出片前转场规划，保留完整视频；接续镜头硬切；导演没规划或素材、顺序变了时按素材分组补转场（同组叠化、换组短暂黑场），
+ *   只执行克制的转场（见 `DOUYIN_ELEGANT_TRANSITIONS`），不看片、不裁剪。
  * @keyword-cn 执行转场规划, 完整片段合成
  * @keyword-en planned-transitions, full-clip-merge
  */
@@ -24,10 +31,20 @@ export function buildPlannedEdit(
 ): DouyinEditPlan {
   const frames = listDirectorFrames(topic);
   const segments = topic.storeVisit?.segments ?? [];
+  // 字幕卡片段（`<段 ID>#card`）按它所属的段算转场与分组
+  const keyOf = (id: string) =>
+    id.endsWith(TITLE_CARD_SUFFIX)
+      ? id.slice(0, -TITLE_CARD_SUFFIX.length)
+      : id;
+  const keys = [...new Set(clips.map((clip) => keyOf(clip.shotId)))];
   return {
     clips: [],
-    transitions: clips.slice(1).map((clip, index) => {
+    transitions: clips.slice(1).map((next, index) => {
       const previous = clips[index];
+      // 字幕卡 → 本段：同一张首帧上的大字叠化掉，像是慢慢淡出
+      if (previous.shotId.endsWith(TITLE_CARD_SUFFIX))
+        return { type: 'fade', duration: 0.5 };
+      const clip = { shotId: keyOf(next.shotId) };
       const nextFrame = frames.find((frame) => frame.key === clip.shotId);
       const planned = freshShotDirection(topic, previous.shotId)?.transition;
       const segmentIndex = segments.findIndex(
@@ -38,19 +55,67 @@ export function buildPlannedEdit(
         segmentIndex > 0 &&
         segments[segmentIndex - 1].id === previous.shotId &&
         !isStoreVisitVisualStart(segments, segmentIndex);
+      // 接着上一段尾帧拍的段要无缝衔接，硬切
+      if (continued) return { type: 'cut', duration: 0 };
       if (
-        continued ||
         !planned ||
         planned.nextKey !== clip.shotId ||
         !nextFrame ||
         planned.nextSourceKey !== nextFrame.sourceKey
-      )
-        return { type: 'cut', duration: 0 };
-      return { type: planned.type, duration: planned.duration };
+      ) {
+        // 导演没规划（或规划已过期）：同组叠化，换组短暂黑场，不整条硬切
+        const changed =
+          kitGroupOf(keys.indexOf(keyOf(previous.shotId)), keys.length) !==
+          kitGroupOf(keys.indexOf(clip.shotId), keys.length);
+        return changed
+          ? { type: 'fadeblack', duration: 0.5 }
+          : { type: 'fade', duration: 0.4 };
+      }
+      // 旧规划里的花哨转场（擦除、圆形、推近等）按叠化执行
+      return DOUYIN_ELEGANT_TRANSITIONS.includes(planned.type)
+        ? { type: planned.type, duration: planned.duration }
+        : { type: 'fade', duration: Math.max(0.4, planned.duration) };
     }),
     subtitle: { position: 'bottom', size: 'medium' },
     cover: { clipIndex: 0, time: 0 },
     note: '按出片前的段间切换规划合成，保留完整片段',
+  };
+}
+
+/**
+ * @description 版式场景（探店杂志 / 满屏 / 宫格）的剪辑方案：段与段之间按整条风格转场（用预设模板时按模板写的转场；白底类下一页上推、电影感短暂黑场、胶片相纸叠化，
+ *   见 `DOUYIN_SCENE_STYLE_SPECS`），接着上一段尾帧拍的段硬切；
+ *   字幕在底部中号，封面取第 1 段第 1.5 秒（开场版式排好、画面正在动）。
+ * @keyword-cn 版式场景剪辑, 白页上推转场
+ * @keyword-en scene-edit-plan, page-push-transition
+ * @param topic 子选题。
+ * @param clips 按顺序的片段。
+ * @returns 剪辑方案。
+ */
+export function buildSceneEdit(
+  topic: DouyinTopicEntity,
+  clips: Array<{ shotId: string }>,
+): DouyinEditPlan {
+  const segments = topic.storeVisit?.segments ?? [];
+  const transition =
+    topic.videoScenes?.transition ??
+    DOUYIN_SCENE_STYLE_SPECS[topic.videoScenes?.style ?? 'white'].transition;
+  return {
+    clips: [],
+    transitions: clips.slice(1).map((next, index) => {
+      const previous = clips[index];
+      const at = segments.findIndex((segment) => segment.id === next.shotId);
+      const continued =
+        at > 0 &&
+        segments[at - 1].id === previous.shotId &&
+        !isStoreVisitVisualStart(segments, at);
+      return continued
+        ? { type: 'cut' as const, duration: 0 }
+        : { type: transition.type, duration: transition.duration };
+    }),
+    subtitle: { position: 'bottom', size: 'medium' },
+    cover: { clipIndex: 0, time: 1.5 },
+    note: '按版式场景合成：段间下一页上推，接续镜头硬切',
   };
 }
 

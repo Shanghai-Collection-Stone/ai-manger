@@ -1,0 +1,34 @@
+{
+  "name": "日系留白",
+  "description": "米白大留白，小号宋体标题居中，照片四周留足空白，抹茶绿小圆点与细竖线，安静、克制、日系",
+  "suits": ["日料", "咖啡", "茶室", "民宿", "和菓子", "书店", "花店", "器物"],
+  "scriptHint": "标题极简，一句安静的短语或俳句式表达，字越少越好；小字一句克制的描述",
+  "order": 160,
+  "base": "white",
+  "tone": "dark",
+  "transition": { "type": "fade", "duration": 0.6 },
+  "colors": { "rice": "#F7F5F0", "sumi": "#2B2B2B", "matcha": "#7C8C5A" },
+  "background": { "color": "rice", "pattern": "none" },
+  "window": { "side": 140, "gap": 116, "bottom": 1400, "fit": "fit", "maxRatio": 1.25, "center": true },
+  "title": { "font": "serif", "max": 84, "top": 318, "step": 112, "side": 120, "align": "center", "fill": "sumi", "spacing": 0.18 },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 20, "color": "sumi", "alpha": 0.62, "spacing": 0.45,
+      "at": "canvas-top-center", "align": "top-center", "dy": 140, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 18, "color": "matcha", "spacing": 0.4,
+      "at": "title-below", "dy": 26, "delay": 0.4 },
+    { "kind": "text", "text": "No.{no}", "font": "serif", "size": 22, "color": "matcha", "spacing": 0.2,
+      "at": "window-top-left", "align": "bottom-left", "dy": -18, "delay": 0.5 },
+    { "kind": "text", "text": "{label}", "font": "serif", "size": 22, "color": "sumi", "alpha": 0.7, "spacing": 0.2,
+      "at": "window-top-right", "align": "bottom-right", "dy": -18, "delay": 0.5 },
+    { "kind": "text", "text": "{caption}", "font": "serif", "size": 26, "color": "sumi", "alpha": 0.82, "spacing": 0.12, "maxWidth": 760,
+      "at": "window-bottom-center", "align": "top-center", "dy": 42, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "circle", "size": 14, "color": "matcha", "at": "canvas-top-center", "align": "top-center", "dy": 196, "delay": 0.1 },
+    { "kind": "line", "size": 2, "height": 56, "color": "sumi", "alpha": 0.3, "at": "canvas-top-center", "align": "top-center", "dy": 228, "delay": 0.15 }
+  ],
+  "tag": { "kind": "sticker", "text": "No.{no}  {brand}", "font": "medium", "size": 22, "color": "rice", "fill": "sumi", "radius": 0, "spacing": 0.3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "medium", "size": 28, "color": "sumi", "fill": "rice", "radius": 0, "spacing": 0.2 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "medium", "size": 20, "color": "sumi", "fill": "rice", "radius": 0 }
+}

@@ -81,7 +81,7 @@ OSS 配置来源: 优先后台「阿里云配置」（[aliyun-config 模块](../
 - `readConfig()` — 先取后台阿里云配置，不完整时读 OSS 环境变量 | keywords: OSS配置, oss-config
 - `isConfigured()` — 判断配置是否齐全 | keywords: OSS已配置, oss-configured
 - `requireConfig()` — 配置缺失直接 503，不降级本地磁盘 | keywords: OSS配置校验, require-oss-config
-- `maxBytesOf(scene)` — 按场景取单文件上限 | keywords: 上传大小上限, max-upload-bytes
+- `maxBytesOf(scene)` — 按场景取单文件上限；`drive`（团队网盘）取 `NETDISK_MAX_FILE_BYTES`，默认 1GB | keywords: 上传大小上限, max-upload-bytes
 - `buildObjectKey(input)` — 生成对象键，文件名只留扩展名防穿越 | keywords: 对象键生成, 路径穿越防护, build-object-key, path-traversal-guard
 - `publicUrl(key)` — 拼可访问地址，优先 CDN 域名 | keywords: 可访问地址, CDN域名, public-url, cdn-domain
 - `createUploadTicket(input)` — 签发 PostObject 票据 | keywords: 直传票据, 直传签名, upload-ticket, post-policy-signature
@@ -90,6 +90,11 @@ OSS 配置来源: 优先后台「阿里云配置」（[aliyun-config 模块](../
 - `deleteObjects(keys)` — 批量删对象，返回失败的键 | keywords: 删除对象, 清理OSS, delete-objects, cleanup-oss
 - `putObject(key, body, contentType)` — 服务端 V1 签名 PUT 上传对象并返回可访问地址，用于 AI 生成视频转存；请求体用零拷贝视图，不再把整段视频复制一份 | keywords: 服务端上传对象, 生成视频转存, server-put-object, generated-video-transfer
 - `deleteObject(key)` — V1 头签名的单对象 DELETE | keywords: 删除对象, 请求签名, delete-object, request-signature
+- `objectUrl(key)` — 对象在 bucket 默认外网域名下的地址，键按段编码 | keywords: 对象地址, object-url
+- `signedGetUrl(key, expiresInSeconds, options?)` — V1 URL 签名的时效下载链接，可带 `response-content-disposition` 下载文件名；团队网盘文件下载用 | keywords: 签名下载链接, 私有对象下载, signed-get-url, private-object-download
+- `headObject(key)` — HEAD 查对象是否存在与大小，网盘直传登记前核对实际大小 | keywords: 查询对象, 核对大小, head-object, verify-size
+- `readObject(key, maxBytes)` — 经签名链接 Range 读取对象开头，网盘读文本、生成缩略图用 | keywords: 读取对象内容, 范围读取, read-object-range, ranged-get
+- `putObjectFromFile(key, filePath, sizeBytes, contentType)` — 本地文件流式 PUT（显式 Content-Length），网盘「从链接上传」转存大文件不整段进内存 | keywords: 文件流上传, 大文件转存, put-object-from-file, stream-upload
 - `probe()` — 在 `<rootDir>/.probe/` 写入再删除一个小文件，验证密钥、Bucket 与读写权限，供后台「测试 OSS」使用 | keywords: OSS自检, 写入测试, oss-probe, write-test
 
 ## 关键词索引 (Keyword Index)
@@ -152,3 +157,5 @@ OSS 配置来源: 优先后台「阿里云配置」（[aliyun-config 模块](../
 **部署前提**：桌面端页面的 origin 是 `app://workbench`（自定义协议注册时开了 `corsEnabled`）。OSS 存储桶的跨域规则必须放行这个来源、允许 `POST` 与 `PUT` 并暴露 `ETag`，否则直传请求会在响应阶段被浏览器拦掉，表现为"没有任何报错的失败"。跨域规则再放行 `GET` / `HEAD` 时，桌面端下载成片可以直连 OSS，否则会退回后端代理下载（能用但占服务器带宽）。环境变量 `OSS_REGION` 要写带 `oss-` 前缀的形式（如 `oss-cn-shanghai`），因为默认 endpoint 是 `<region>.aliyuncs.com`；后台配置会自动补前缀。服务端转存（PixMax / 数眼成片 `putObject`）走全局代理 dispatcher，compose 的 `NO_PROXY` 默认已含 `.aliyuncs.com` 直连；配了 CDN 自定义域名时对 OSS 的写入仍走 `<bucket>.<endpoint>`，不受影响。`publicUrl` 拼的是不带签名的地址，所以存储桶需要公共读，或私有桶 + CDN 回源鉴权并把 CDN 域名配进 `OSS_PUBLIC_BASE_URL`；抖音发布小程序会下载这个地址，其域名还要加进小程序的 downloadFile 合法域名。后台配置与 `OSS_*` 环境变量都不齐全时，`oss/signature` 返回 503 `OSS_NOT_CONFIGURED`——**故意不降级到本地磁盘**：静默落盘会让"视频已入库"在没有对象存储的环境里也成立，等真正配好 OSS 时数据已经散在两处，对不上账。
 
 **视频备注（探店素材说明）**：视频记录可带备注 `note`（最多 500 字），登记与 `POST videos/:id` 都能写，更新时传空串清掉。抖音探店把实拍视频素材的说明（拍的是什么、团购价与份量或可玩项目）写在这里，并给这些视频打上「探店素材」标签方便筛选；探店选题保存的是说明与标签的快照，AI 写台词只读快照。
+
+**成片来源与行为埋点**：视频记录可带 `topicId` / `topicPlatform` / `topicTitle`，由抖音工作台在选题绑上成片时回写（普通上传为空）。`remove` 接收删除人用户名，删掉带脚本的成片时经 [behavior](../behavior/module.md) 记 `video.delete`，普通素材不记。

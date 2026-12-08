@@ -150,7 +150,16 @@ import {
   describeDirectionZh,
   freshShotDirection,
 } from './douyin-video-director.js';
+import { decoratedFirstFrame } from './douyin-video-decor.js';
 import { pickPersonaPresetVoice } from './douyin-store-visit-planner.service.js';
+import {
+  dramaCastFaceUrl,
+  dramaSegmentCompanions,
+  dramaSegmentLead,
+  dramaSegmentSetting,
+  dramaSegmentTopic,
+  isDramaStart,
+} from './douyin-drama.js';
 
 type DouyinScope = { tenantId?: string; userId: string };
 
@@ -196,7 +205,9 @@ export function readStoreVisitVoiceAnchor(
   setting: DouyinStoreVisitSetting | undefined,
 ): DouyinStoreVisitVoiceAnchor | undefined {
   const anchor = setting?.voiceAnchor;
+  // 导演模式各段说话人不同，不用一个锚点统一音色
   return setting &&
+    !isDramaStart(setting) &&
     anchor?.url &&
     anchor.voiceKey === storeVisitVoiceKey(setting)
     ? anchor
@@ -237,10 +248,12 @@ export function matchesStoreVisitRequest(
   request: Record<string, unknown>,
 ): boolean {
   if (!segment) return false;
-  const setting = topic.storeVisit || {};
+  // 导演模式按这一段说话人的音色与出镜形象比
+  const setting = dramaSegmentSetting(topic.storeVisit || {}, segment);
   return (
     segment.lines === request.lines &&
-    storeVisitOpeningMaterialUrl(setting, segment) === (request.openingMaterialUrl || '') &&
+    storeVisitOpeningMaterialUrl(setting, segment) ===
+      (request.openingMaterialUrl || '') &&
     (segment.sceneImageId || null) === (request.sceneImageId || null) &&
     (segment.sceneVideoId || null) === (request.sceneVideoId || null) &&
     (segment.sceneImageIds ?? []).join(',') ===
@@ -347,6 +360,23 @@ export function buildStoreVisitNativePrompt(input: {
 }
 
 /**
+ * @description 自建 H3 实景段没有导演运镜时的默认运镜：几乎不动、只小幅缓推主体（只写「slowly pushes in」长段会推成一路往前走）。
+ * @keyword-cn H3默认运镜, 小幅推近
+ * @keyword-en h3-default-camera, slight-push-in
+ */
+export const STORE_VISIT_H3_DEFAULT_CAMERA =
+  'the camera holds almost still with a very slight, slow push-in toward the main subject';
+
+/**
+ * @description 自建 H3 探店分段（从门店开始和从脚本开始都用）的运镜硬约束：只固定或小幅推近，画面停在首帧边框以内，不穿门洞布帘、不走进图里的另一个空间、不按台词演运镜。
+ *   只写「slowly pushes in」时，8～9 秒的段会被 H3 理解成一路往前走：2026-12-01「集合石宣传」第 1 段从前台穿过幕布缝，编出了原图里没有的整片就餐区和菜品墙（台词又是「门一推开」）。
+ * @keyword-cn H3运镜约束, 画面不外扩
+ * @keyword-en h3-camera-rule, stay-in-frame
+ */
+export const STORE_VISIT_H3_CAMERA_RULE =
+  'Camera: locked off or a very slow, slight push-in toward a subject already in <Picture 1>; by the last frame the view is at most about 10% closer and still inside the frame of <Picture 1>. The camera never pans, tilts, pulls back or walks forward, never passes through doors, curtains or openings, never enters another room, and never shows any area outside <Picture 1>. The voiceover is not acted out with camera movement.';
+
+/**
  * @description 自建 MiniMax-H3（直连模型、没有数眼那层提示词改写）用的探店分段提示词，按官方模板格式写：风格一句 + 场景（`<Picture 1>`、同点位其余照片、出镜人物 `<Picture K>`）
  *   + `Timeline: [0s-Ns]` 单镜头描述 + `Audio:` 谁用什么声音（参考音色为 `<Audio 1>`）把台词放在引号里完整说一次。
  *   提示词里除引号里的台词外不能有中文：直连模型会把标题、「【图片说明】」这类中文指令段，以及场景说明、音色描述里的中文念出来（实测念出「集合石探店」「西部决斗场」「自然口语」），
@@ -362,6 +392,8 @@ export function buildStoreVisitH3Prompt(
     continued?: boolean;
     aspect?: DouyinTemplateAspect;
     guideAudio?: boolean;
+    /** 首帧带素材包（标题 / 卖点横幅与贴纸）：`bands` 上下模板整张版式，`overlay` 照片上叠横幅贴纸 */
+    decorated?: 'bands' | 'overlay';
   },
 ): string {
   const extras = input.extraSceneDescriptions ?? [];
@@ -384,8 +416,8 @@ export function buildStoreVisitH3Prompt(
       : input.shot === 'experience'
         ? `One continuous shot: ${action || 'the person in the scene experiences the place'}. The person only performs the action and does not speak or move their lips.`
         : input.scriptFirst
-          ? `One continuous shot: ${action || 'the camera slowly pushes in; what is already in the picture moves naturally'}. No person speaks on camera.`
-          : `One continuous shot: ${action || 'the camera slowly pushes in; the lights, neon, screens and signs that already exist move naturally'}. Nothing new is added and no person speaks on camera.`;
+          ? `One continuous shot: ${action || `${STORE_VISIT_H3_DEFAULT_CAMERA}; what is already in the picture moves naturally`}. Nothing new is added and no person speaks on camera.`
+          : `One continuous shot: ${action || `${STORE_VISIT_H3_DEFAULT_CAMERA}; the lights, neon, screens and signs that already exist move naturally`}. Nothing new is added and no person speaks on camera.`;
   const speech =
     input.shot === 'presenter'
       ? `${person.replace(/^the/, 'The')} speaks on camera${voice ? ` ${voice}` : ''} and says in Mandarin Chinese, in a relaxed, natural conversational tone, clearly, completely and only once: ${lines} Lips, expression and rhythm stay in sync.`
@@ -395,8 +427,12 @@ export function buildStoreVisitH3Prompt(
       ? `Short-form vertical video, ${describeVideoAspect(input.aspect)}, steady camera, keeps the look and style of <Picture 1>.`
       : `Realistic live-action store-visit vlog, ${describeVideoAspect(input.aspect)}, bright natural lighting, steady camera, real footage texture.`,
     input.scriptFirst
-      ? 'Scene: starts from <Picture 1>; keep its main subject, people, art style and colors consistent.'
+      ? 'Scene: exactly what <Picture 1> shows; keep its main subject, people, art style and colors consistent, and do not add rooms, objects, people or text that are not in <Picture 1>.'
       : 'Location: exactly the place in <Picture 1>. Keep the layout, products, signs and visible text unchanged; do not add rooms, products, facilities or passers-by, and stay within what the photo shows.',
+    input.decorated
+      ? STORE_VISIT_H3_DECOR_CAMERA_RULE
+      : STORE_VISIT_H3_CAMERA_RULE,
+    input.decorated ? describeStoreVisitDecor(input.decorated) : '',
     extras.length
       ? `<Picture 2>${extras.length > 1 ? `-<Picture ${extras.length + 1}>` : ''} show the same spot from other angles: use them only for real details, the framing follows <Picture 1>, no collage or split screen.`
       : '',
@@ -420,6 +456,30 @@ export function buildStoreVisitH3Prompt(
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * @description 带素材首帧时的运镜规则：机位完全固定，整张版式（包括每个素材）一直留在画面里。
+ * @keyword-cn 素材首帧运镜, 固定机位
+ * @keyword-en decorated-frame-camera, locked-off-camera
+ */
+export const STORE_VISIT_H3_DECOR_CAMERA_RULE =
+  'Camera: completely locked off - no zoom, pan or tilt - so the whole layout of <Picture 1>, including every decoration, stays exactly in frame for the entire video.';
+
+/**
+ * @description 带素材首帧时告诉视频模型哪些是素材：标题里的中文一个字都不能变，素材留在原位；线描小装饰只做轻柔优雅的动效（缓慢漂浮、柔光、微微闪烁），
+ *   不弹跳不旋转，照片部分照常自然动。
+ * @keyword-cn 素材动起来提示, 保字不变形
+ * @keyword-en animate-decorations, keep-text-intact
+ * @param layout `bands` 上下模板整张版式，`overlay` 照片上叠标题与装饰。
+ * @returns 英文提示词一句。
+ */
+export function describeStoreVisitDecor(layout: 'bands' | 'overlay'): string {
+  const where =
+    layout === 'bands'
+      ? '<Picture 1> is a minimal vertical layout: the real photo sits in the middle band on a softly blurred background, with a short white Chinese title, a thin accent line and a small white line-art ornament above it.'
+      : '<Picture 1> has a short white Chinese title, a thin accent line and small white line-art ornaments placed on top of the real photo.';
+  return `Decorations: ${where} Keep this layout, every decoration and every Chinese character exactly as shown - never change, add, blur, mirror or remove any character, and keep the title perfectly still and crisp. Give the line-art ornaments only subtle, elegant motion of your own choosing (for example a slow gentle float, a soft glow or a faint shimmer) while they stay in place - nothing bouncy, spinning or flashy - and the photo keeps its own natural motion.`;
 }
 
 /**
@@ -836,8 +896,41 @@ export function buildStoreVisitKeyframePrompt(input: {
   requirement?: string;
   /** @description 从脚本开始：场景不是门店实拍，不称门店，画面约束换成 `SCRIPT_FIRST_SCENE_RULES` */
   scriptFirst?: boolean;
+  /** @description 导演模式多人同框：第一张图是主角，场景图之后依次是其他同框角色 */
+  ensemble?: {
+    lead: string;
+    leadLook?: string;
+    others: Array<{ name: string; look?: string }>;
+  };
 }): string {
   const place = input.scriptFirst ? '场景' : '门店场景';
+  if (input.ensemble?.others.length && input.hasSceneImage) {
+    const { lead, leadLook, others } = input.ensemble;
+    const count = others.length + 1;
+    const people = [
+      `${lead}${leadLook ? `（${leadLook}）` : ''}`,
+      ...others.map(
+        (member) => `${member.name}${member.look ? `（${member.look}）` : ''}`,
+      ),
+    ];
+    return [
+      `竖屏短剧《${input.title}》里，${people.length} 个角色同框出现在这一场戏里的一个镜头首帧。`,
+      `第一张图是${lead}，第二张图是${place}，${others.map((member, index) => `第${['三', '四', '五'][index]}张图是${member.name}`).join('，')}。每个人都保持各自参考图里的五官、发型、肤色、体型与穿着，不能互相混淆、不能长得一样；场景保持第二张图的布局、陈设与光线。`,
+      `把这 ${count} 个人自然地放进第二张图的场景里，像同一次拍摄：光线、透视、投影一致，人和人之间的距离、朝向符合这场戏的关系，不要像抠图贴上去。`,
+      `人物：${people.join('；')}`,
+      input.sceneName || input.sceneDescription
+        ? `场景：${[input.sceneName, input.sceneDescription].filter(Boolean).join('；')}`
+        : '',
+      `这一场的第一句对白：「${input.lines.slice(0, 200)}」`,
+      `动作与神态：${input.requirement || input.action || `${lead}准备开口说话，其他人看向${lead}`}`,
+      input.styleVisual ? `画面风格：${input.styleVisual}` : '',
+      `要求：9:16 竖构图，画面里正好这 ${count} 个人、不多不少，不出现路人；每张脸清晰不被遮挡，嘴巴自然闭合（后面要按配音对口型）。`,
+      storeVisitSceneRules(Boolean(input.scriptFirst)),
+      '画面中不要出现任何文字、字幕、水印、logo 或拼贴边框。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   return [
     input.scriptFirst
       ? `抖音竖屏短视频《${input.title}》里，出镜人物出现在这一段场景里的一个镜头首帧。`
@@ -872,12 +965,12 @@ export const STORE_VISIT_PERSON_IN_SCENE =
   '中景构图：人物站在场景的地面上，离镜头两三步远，七分身到全身，约占画面高度的一半，头顶和脚边都留出场景；场景是画面主体，人物和场景在同一个空间里，光线方向、色温、明暗与场景一致，脚下有自然的影子，前后有遮挡和纵深，不要拍成大头特写、不要像把人贴在背景前面；镜头像朋友在几步外拿手机拍他。';
 
 /**
- * @description 实景画面的默认动态：缓慢推近，画面里本来就有的东西自然动起来（灯光、屏幕、投影、霓虹、布料、热气），不新增人、物和文字。
+ * @description 实景画面的默认动态：镜头几乎不动、只小幅缓推，画面停在原图以内；画面里本来就有的东西自然动起来（灯光、屏幕、投影、霓虹、布料、热气），不新增人、物和文字。
  * @keyword-cn 实景默认动态, 画面活起来
  * @keyword-en scene-default-motion, living-scene
  */
 export const STORE_VISIT_SCENE_MOTION =
-  '镜头缓慢推近，画面里本来就有的东西自然地动起来：灯光和霓虹流动闪烁、屏幕和投影在播放、布帘和旗子轻轻晃动、热气飘动，不新增任何人、物和文字';
+  '镜头几乎不动、只缓慢小幅推近图里的主体，画面始终停在原图以内，不穿过门洞和布帘；画面里本来就有的东西自然地动起来：灯光和霓虹流动闪烁、屏幕和投影在播放、布帘和旗子轻轻晃动、热气飘动，不新增任何人、物和文字';
 
 /**
  * @description 可灵数字人的动作提示：有画面描述用它，没有时让人物看着镜头自然讲解。
@@ -1103,77 +1196,14 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       | undefined,
     scope: DouyinScope,
   ): Promise<DouyinTopicEntity> {
-    if (!file?.buffer?.length) throw new BadRequestException('请上传一段录音');
-    const extension = extname(String(file.originalname ?? '')).toLowerCase();
-    const contentType = DOUYIN_VOICE_SAMPLE_EXTENSIONS[extension];
-    if (!contentType)
-      throw new BadRequestException(
-        '录音格式不支持，请上传 mp3、wav 或 m4a 音频文件',
-      );
-    if (file.size > DOUYIN_VOICE_SAMPLE_MAX_BYTES)
-      throw new BadRequestException(
-        '录音不能超过 10MB，截一段 10～20 秒的清晰人声即可',
-      );
+    const checked = this.checkVoiceSample(file);
     const topic = await this.requireChild(topicId, scope);
-    const runtime = await this.readVoiceRuntime();
-    if (!this.storage.hasPublicStorage())
-      throw new ServiceUnavailableException(
-        '克隆音色需要先在后台配置视频库 OSS（录音要临时传到 OSS 交给百炼）',
+    const { voiceId, runtime, targetModel, sample, now } =
+      await this.cloneVoiceSample(
+        checked,
+        { topicId, prefix: buildCosyVoicePrefix(topicId) },
+        scope,
       );
-    const targetModel = /^cosyvoice/i.test(runtime.model)
-      ? runtime.model
-      : COSYVOICE_CLONE_MODEL;
-    const sample = {
-      name: String(file.originalname || `voice${extension}`).slice(0, 200),
-      contentType,
-      sizeBytes: file.size,
-    };
-    const now = new Date();
-    const base = {
-      _id: new ObjectId(),
-      id: randomUUID(),
-      operation: 'voice-clone' as const,
-      topicId,
-      tenantId: scope.tenantId,
-      userId: scope.userId,
-      provider: 'dashscope' as const,
-      providerId: runtime.providerId,
-      model: targetModel,
-      request: { audioFileName: sample.name, audioContentType: contentType },
-      createdAt: now,
-      updatedAt: now,
-    };
-    const uploaded = await this.storage.saveAudio(file.buffer, {
-      scope,
-      fileName: `voice-sample${extension}`,
-      contentType,
-    });
-    let voiceId = '';
-    try {
-      voiceId = await this.cosyVoice.createVoice(runtime, {
-        targetModel,
-        prefix: buildCosyVoicePrefix(topicId),
-        audioUrl: uploaded.url,
-      });
-      await this.cosyVoice.waitVoiceReady(runtime, voiceId);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      if (voiceId) await this.cosyVoice.deleteVoice(runtime, voiceId);
-      await this.operations.insertOne({
-        ...base,
-        status: 'failed',
-        error: describeCosyVoiceFailure(detail),
-        errorDetail: detail,
-      });
-      throw new BadGatewayException(describeCosyVoiceFailure(detail));
-    } finally {
-      if (uploaded.key) await this.storage.deleteAudio(uploaded.key);
-    }
-    await this.operations.insertOne({
-      ...base,
-      status: 'completed',
-      result: { voiceId },
-    });
     const previous = topic.storeVisit;
     if (
       (previous?.voiceSource === 'clone' ||
@@ -1197,6 +1227,188 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     );
     if (!updated) throw new BadRequestException('DOUYIN_CHILD_TOPIC_NOT_FOUND');
     return updated;
+  }
+
+  /**
+   * @description 检查克隆用的录音：必须有内容、是 mp3 / wav / m4a、不超过 10MB。
+   * @keyword-cn 检查录音, 克隆录音格式
+   * @keyword-en check-voice-sample, clone-sample-format
+   * @throws {BadRequestException} 没有录音、格式不支持或太大。
+   */
+  private checkVoiceSample(
+    file:
+      | { buffer: Buffer; originalname: string; mimetype: string; size: number }
+      | undefined,
+  ): {
+    file: { buffer: Buffer; originalname: string; size: number };
+    extension: string;
+    contentType: string;
+  } {
+    if (!file?.buffer?.length) throw new BadRequestException('请上传一段录音');
+    const extension = extname(String(file.originalname ?? '')).toLowerCase();
+    const contentType = DOUYIN_VOICE_SAMPLE_EXTENSIONS[extension];
+    if (!contentType)
+      throw new BadRequestException(
+        '录音格式不支持，请上传 mp3、wav 或 m4a 音频文件',
+      );
+    if (file.size > DOUYIN_VOICE_SAMPLE_MAX_BYTES)
+      throw new BadRequestException(
+        '录音不能超过 10MB，截一段 10～20 秒的清晰人声即可',
+      );
+    return { file, extension, contentType };
+  }
+
+  /**
+   * @description 把录音临时传到 OSS 交给百炼声音复刻，等音色可用后删掉录音，记一条克隆调用；失败时删掉半成品音色并抛出原因。
+   *   只负责克隆，不写进任何脚本，也不删旧音色（由调用方决定）。
+   * @keyword-cn 克隆录音音色, 百炼声音复刻
+   * @keyword-en clone-voice-sample, cosyvoice-enrollment
+   * @param checked 检查过的录音。
+   * @param owner 记账用的选题 ID 与音色名前缀。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns 新音色 ID、所用节点与模型、录音信息与时间。
+   * @throws {ServiceUnavailableException} 没配公网存储。
+   * @throws {BadGatewayException} 百炼克隆失败。
+   */
+  private async cloneVoiceSample(
+    checked: {
+      file: { buffer: Buffer; originalname: string; size: number };
+      extension: string;
+      contentType: string;
+    },
+    owner: { topicId: number; prefix: string },
+    scope: DouyinScope,
+  ): Promise<{
+    voiceId: string;
+    runtime: WorkflowNodeRuntime;
+    targetModel: string;
+    sample: { name: string; contentType: string; sizeBytes: number };
+    now: Date;
+  }> {
+    const { file, extension, contentType } = checked;
+    const runtime = await this.readVoiceRuntime();
+    if (!this.storage.hasPublicStorage())
+      throw new ServiceUnavailableException(
+        '克隆音色需要先在后台配置视频库 OSS（录音要临时传到 OSS 交给百炼）',
+      );
+    const targetModel = /^cosyvoice/i.test(runtime.model)
+      ? runtime.model
+      : COSYVOICE_CLONE_MODEL;
+    const sample = {
+      name: String(file.originalname || `voice${extension}`).slice(0, 200),
+      contentType,
+      sizeBytes: file.size,
+    };
+    const now = new Date();
+    const base = {
+      _id: new ObjectId(),
+      id: randomUUID(),
+      operation: 'voice-clone' as const,
+      topicId: owner.topicId,
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      provider: 'dashscope' as const,
+      providerId: runtime.providerId,
+      model: targetModel,
+      request: { audioFileName: sample.name, audioContentType: contentType },
+      createdAt: now,
+      updatedAt: now,
+    };
+    const uploaded = await this.storage.saveAudio(file.buffer, {
+      scope,
+      fileName: `voice-sample${extension}`,
+      contentType,
+    });
+    let voiceId = '';
+    try {
+      voiceId = await this.cosyVoice.createVoice(runtime, {
+        targetModel,
+        prefix: owner.prefix,
+        audioUrl: uploaded.url,
+      });
+      await this.cosyVoice.waitVoiceReady(runtime, voiceId);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (voiceId) await this.cosyVoice.deleteVoice(runtime, voiceId);
+      await this.operations.insertOne({
+        ...base,
+        status: 'failed',
+        error: describeCosyVoiceFailure(detail),
+        errorDetail: detail,
+      });
+      throw new BadGatewayException(describeCosyVoiceFailure(detail));
+    } finally {
+      if (uploaded.key) await this.storage.deleteAudio(uploaded.key);
+    }
+    await this.operations.insertOne({
+      ...base,
+      status: 'completed',
+      result: { voiceId },
+    });
+    return { voiceId, runtime, targetModel, sample, now };
+  }
+
+  /**
+   * @description 导演模式给一个角色克隆音色：录音克隆成百炼音色后只返回音色信息（由导演项目存到角色上），不写进任何脚本；
+   *   音色名前缀按母选题区分，不会被某一章重新克隆时删掉。
+   * @keyword-cn 角色克隆音色, 预录人物音色
+   * @keyword-en clone-cast-voice, prerecorded-character-voice
+   * @param {number} motherId 导演项目（母选题）ID，只用来记账与起音色名。
+   * @param file 录音文件。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns 角色音色。
+   */
+  async cloneCastVoice(
+    motherId: number,
+    file:
+      | { buffer: Buffer; originalname: string; mimetype: string; size: number }
+      | undefined,
+    scope: DouyinScope,
+  ): Promise<{
+    voiceId: string;
+    voiceName: string;
+    voiceSource: 'clone';
+    speechEngine: 'cosyvoice';
+    voiceProviderId: string;
+    voiceModel: string;
+  }> {
+    const checked = this.checkVoiceSample(file);
+    const { voiceId, runtime, targetModel, sample } =
+      await this.cloneVoiceSample(
+        checked,
+        {
+          topicId: motherId,
+          prefix: `ad${Math.max(0, Math.round(motherId)).toString(36)}`.slice(0, 10),
+        },
+        scope,
+      );
+    return {
+      voiceId,
+      voiceName: sample.name.replace(/\.[^.]+$/, '').slice(0, 40) || '角色音色',
+      voiceSource: 'clone',
+      speechEngine: 'cosyvoice',
+      voiceProviderId: runtime.providerId,
+      voiceModel: targetModel,
+    };
+  }
+
+  /**
+   * @description 删掉导演模式角色不再用的克隆音色（只删本服务商的克隆音色，删失败不影响保存）。
+   * @keyword-cn 删除角色音色
+   * @keyword-en delete-cast-voice
+   */
+  async deleteCastVoice(voice: {
+    voiceId: string;
+    voiceSource?: string;
+    voiceProviderId?: string;
+  }): Promise<void> {
+    if (voice.voiceSource !== 'clone' && voice.voiceSource !== 'design') return;
+    // 与重新克隆时一样：只删当前百炼节点名下的音色
+    const runtime = await this.readVoiceRuntime().catch(() => undefined);
+    if (runtime && runtime.providerId === voice.voiceProviderId)
+      await this.cosyVoice
+        .deleteVoice(runtime, voice.voiceId)
+        .catch(() => undefined);
   }
 
   /**
@@ -1507,12 +1719,16 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     segmentId: string;
     keyframe: DouyinMediaReference;
   }> {
-    const topic = await this.requireChild(topicId, scope);
-    const segment = (topic.storeVisit?.segments ?? []).find(
+    const stored = await this.requireChild(topicId, scope);
+    const segment = (stored.storeVisit?.segments ?? []).find(
       (item) => item.id === segmentId,
     );
     if (!segment)
       throw new BadRequestException('这一段还没保存或已被删除，请先保存台词');
+    // 导演模式：主角换成这一场的同框主角，其余同框角色一起合进首帧
+    const topic = dramaSegmentTopic(stored, segment);
+    const companions = dramaSegmentCompanions(stored.storeVisit, segment);
+    const lead = dramaSegmentLead(stored.storeVisit, segment);
     if (storeVisitVisualSource(segment) !== 'generated')
       throw new BadRequestException(
         '这一段直接使用原图或多图参考，无需生图；需要合成时请先切换画面来源',
@@ -1548,6 +1764,18 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       hasSceneImage: Boolean(scene?.url),
       experience: segment.shot === 'experience',
       scriptFirst: storeVisitStart(topic.storeVisit) === 'script',
+      ...(lead
+        ? {
+            ensemble: {
+              lead: lead.name,
+              leadLook: lead.look,
+              others: companions.map((member) => ({
+                name: member.name,
+                look: member.look,
+              })),
+            },
+          }
+        : {}),
       requirement: String(prompt ?? '')
         .replace(/\s+/g, ' ')
         .trim()
@@ -1563,7 +1791,14 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       size: DOUYIN_SHOT_IMAGE_SIZE,
       includeSystemPrompt: false,
       baseImageCandidates: [face.url],
-      ...(scene?.url ? { extraImageCandidates: [scene.url] } : {}),
+      ...(scene?.url
+        ? {
+            extraImageCandidates: [
+              scene.url,
+              ...companions.map(dramaCastFaceUrl),
+            ].slice(0, 3),
+          }
+        : {}),
       billingContext: {
         tenantId: scope.tenantId,
         userId: scope.userId,
@@ -1825,8 +2060,13 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     scope: DouyinScope,
     options: { voiceAnchor?: boolean; preview?: boolean } = {},
   ): Promise<DouyinOperationView[]> {
-    if (segments.some((segment) => !segment.lines.trim()))
+    if (
+      segments.some((segment) => !segment.lines.trim() && !segment.keepAudio)
+    )
       throw new BadRequestException('请先写好本次要出片的镜头台词');
+    // 导演模式各段说话人不同，不用第 1 段的声音统一音色
+    if (isDramaStart(topic.storeVisit))
+      options = { ...options, voiceAnchor: false };
     if (
       topic.storeVisit?.speechEngine === 'cosyvoice' &&
       !topic.storeVisit.voiceId &&
@@ -1894,8 +2134,21 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       );
     const voiceId = String(setting.voiceId ?? '').trim();
     const voiceModel = String(setting.voiceModel ?? '').trim();
-    if (!voiceId && !setting.voicePrompt?.trim())
-      throw new BadRequestException('先在「音色」步骤输入声音描述或选一个音色');
+    // 导演模式每段按说话人取音色与形象，其他起点整条脚本共用一套
+    const own = (segment: DouyinStoreVisitSegment) =>
+      dramaSegmentSetting(setting, segment);
+    const voiceless = segments.filter(
+      (segment) =>
+        !segment.keepAudio &&
+        !String(own(segment).voiceId ?? '').trim() &&
+        !own(segment).voicePrompt?.trim(),
+    );
+    if (voiceless.length)
+      throw new BadRequestException(
+        isDramaStart(setting)
+          ? `第 ${voiceless.map(indexOf).join('、')} 段还没有可用的声音：给说话的角色录音色或写声音描述，旁白在「音色」步骤选`
+          : '先在「音色」步骤输入声音描述或选一个音色',
+      );
     // 原实拍走配音合成，其他镜头按模型生成原生声画。
     const aiSegments = segments.filter(
       (segment) => !isStoreVisitLocalSegment(segment),
@@ -1907,9 +2160,16 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     const needsFace = aiSegments.some((segment) =>
       ['references', 'generated'].includes(storeVisitVisualSource(segment)),
     );
-    if (needsFace && !setting.faceImage?.url)
+    const faceless = aiSegments.filter(
+      (segment) =>
+        ['references', 'generated'].includes(storeVisitVisualSource(segment)) &&
+        !own(segment).faceImage?.url,
+    );
+    if (needsFace && faceless.length)
       throw new BadRequestException(
-        '有人物出镜的段，先在「人物」步骤选好出镜人物',
+        isDramaStart(setting)
+          ? `第 ${faceless.map(indexOf).join('、')} 段同框的角色还没有出镜形象，回导演台给角色选人物库角色或形象照`
+          : '有人物出镜的段，先在「人物」步骤选好出镜人物',
       );
     const noKeyframe = aiSegments.filter(
       (segment) =>
@@ -1930,12 +2190,13 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       : undefined;
     // 统一音色模式不再用百炼 TTS 合成参考音频（视频模型照着 TTS 学，声音带合成味）：
     // 第 1 段按音色描述用视频模型自己的声音说，后面各段参考第 1 段取出的声音
-    const needsReferenceAudio =
+    const referenceAudioCapable =
       !options.voiceAnchor &&
-      Boolean(voiceId && voiceModel) &&
       [videoRuntime, avatarRuntime].some(
         (runtime) => runtime && supportsStoreVisitReferenceAudio(runtime.model),
       );
+    const needsReferenceAudio =
+      referenceAudioCapable && Boolean(voiceId && voiceModel);
     const voiceRuntime = needsReferenceAudio
       ? await (
           setting.voiceSource === 'preset'
@@ -2023,6 +2284,25 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     );
     const views: DouyinOperationView[] = [];
     const voice = { voiceId, model: voiceModel, runtime: voiceRuntime };
+    // 导演模式按说话人的音色取参考音频节点
+    const voiceOf = async (segment: DouyinStoreVisitSegment) => {
+      if (!isDramaStart(setting)) return voice;
+      const mine = own(segment);
+      const id = String(mine.voiceId ?? '').trim();
+      const model = String(mine.voiceModel ?? '').trim();
+      return {
+        voiceId: id,
+        model,
+        runtime:
+          referenceAudioCapable && id && model
+            ? await (
+                mine.voiceSource === 'preset'
+                  ? this.readVoiceRuntime()
+                  : this.readVoiceRuntimeFor(mine.voiceProviderId)
+              ).catch(() => undefined)
+            : undefined,
+      };
+    };
     // 顺序生成，前段失败时后续段不提前扣费。
     const sequenceId = randomUUID();
     const batchIds = new Set(segments.map((segment) => segment.id));
@@ -2093,6 +2373,8 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
               segment.shot === 'experience' ? 'experience' : 'broll',
               videoRuntime as WorkflowNodeRuntime,
             );
+      const mine = own(segment);
+      const segmentVoice = await voiceOf(segment);
       if (waitForPrevious) {
         const now = new Date();
         const row: DouyinOperationEntity = {
@@ -2117,8 +2399,7 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
           },
           request: {
             speechEngine:
-              setting.speechEngine ||
-              (setting.voiceId ? 'cosyvoice' : 'qwen3-tts'),
+              mine.speechEngine || (mine.voiceId ? 'cosyvoice' : 'qwen3-tts'),
             lines: segment.lines,
             action: segment.action || '',
             sceneImageId: segment.sceneImageId,
@@ -2127,9 +2408,9 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
             clipStart: segment.clipStart || 0,
             shot: segment.shot || 'broll',
             visualSource: storeVisitVisualSource(segment),
-            voiceId,
-            voicePrompt: describeStoreVisitVoice(setting),
-            faceImageId: setting.faceImage?.id || null,
+            voiceId: segmentVoice.voiceId,
+            voicePrompt: describeStoreVisitVoice(mine),
+            faceImageId: mine.faceImage?.id || null,
             segmentIndex: index,
             openingMaterialUrl: storeVisitOpeningMaterialUrl(setting, segment),
           },
@@ -2147,7 +2428,7 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
             sceneUrl: String(
               scenes.get(Number(segment.sceneImageId))?.url ?? '',
             ),
-            voice,
+            voice: segmentVoice,
             target,
             continuity: { stage: 'generating', sequenceId },
             scope,
@@ -2191,8 +2472,10 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     runtime?: WorkflowNodeRuntime,
     anchor?: DouyinStoreVisitVoiceAnchor,
   ): Promise<DouyinOperationView> {
-    const setting = topic.storeVisit || {};
+    const setting = dramaSegmentSetting(topic.storeVisit || {}, segment);
     const current = await this.requireChild(topic.id, scope);
+    if (segment.keepAudio)
+      return this.keepFootageAudio(current, segment, setting, scope);
     const request = {
       lines: segment.lines,
       sceneVideoId: segment.sceneVideoId,
@@ -2275,6 +2558,88 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       progress: 100,
       model: sample.engine,
       request,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.operations.insertOne(row);
+    return this.toView(row);
+  }
+
+  /**
+   * @description 导演模式保留原声的实拍片段：不配音、不调用 AI，记下截取时长（从入点起，最长 30 秒、不超过素材剩余长度）就算好，
+   *   合成时桌面端按入点与时长截取，连同原声一起用。
+   * @keyword-cn 保留原声实拍, 不配音直用
+   * @keyword-en keep-footage-audio, direct-original-sound
+   * @param {DouyinTopicEntity} current 最新的脚本。
+   * @param {DouyinStoreVisitSegment} segment 实拍片段。
+   * @param {DouyinStoreVisitSetting} setting 这一段的探店设置。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<DouyinOperationView>} 已完成的本机调用记录。
+   * @throws {ConflictException} 片段已修改。
+   */
+  private async keepFootageAudio(
+    current: DouyinTopicEntity,
+    segment: DouyinStoreVisitSegment,
+    setting: DouyinStoreVisitSetting,
+    scope: DouyinScope,
+  ): Promise<DouyinOperationView> {
+    const saved = current.storeVisit?.segments?.find(
+      (item) => item.id === segment.id,
+    );
+    if (
+      !saved?.keepAudio ||
+      saved.sceneVideoId !== segment.sceneVideoId ||
+      (saved.clipStart || 0) !== (segment.clipStart || 0)
+    )
+      throw new ConflictException('实拍镜头已修改，请按最新草稿重试');
+    const footage = setting.sceneVideos?.find(
+      (item) => item.id === segment.sceneVideoId,
+    );
+    const rest = footage?.durationSeconds
+      ? footage.durationSeconds - (segment.clipStart || 0)
+      : DOUYIN_STORE_VISIT_LOCAL_MAX_SECONDS;
+    if (rest <= 0)
+      throw new BadRequestException('实拍片段的入点超出了素材时长，请调整入点');
+    const seconds =
+      Math.round(
+        Math.min(
+          DOUYIN_STORE_VISIT_LOCAL_MAX_SECONDS,
+          rest,
+          Number(segment.clipSeconds) > 0
+            ? Number(segment.clipSeconds)
+            : DOUYIN_STORE_VISIT_LOCAL_MAX_SECONDS,
+        ) * 10,
+      ) / 10;
+    const updated = await this.repository.updateStoreVisitSegment(
+      current.id,
+      segment.id,
+      { audioSeconds: seconds, voiceId: '' },
+      scope,
+      current.updatedAt,
+    );
+    if (!updated)
+      throw new ConflictException('实拍镜头已修改，请按最新草稿重试');
+    const now = new Date();
+    const row: DouyinOperationEntity = {
+      _id: new ObjectId(),
+      id: randomUUID(),
+      topicId: current.id,
+      segmentId: segment.id,
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      operation: 'generate',
+      mode: 'store-visit',
+      provider: 'client',
+      status: 'completed',
+      progress: 100,
+      model: 'original-audio',
+      request: {
+        lines: segment.lines,
+        sceneVideoId: segment.sceneVideoId,
+        clipStart: segment.clipStart || 0,
+        keepAudio: true,
+        visualSource: 'local',
+      },
       createdAt: now,
       updatedAt: now,
     };
@@ -2369,6 +2734,8 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     const all = topic.storeVisit?.segments ?? [];
     const index = all.findIndex((item) => item.id === row.segmentId);
     const segment = all[index];
+    // 导演模式按这一段的说话人与同框主角取音色、形象
+    const own = dramaSegmentSetting(topic.storeVisit || {}, segment);
     // 统一音色模式的新镜头等的是锚点段（不一定是上一段）
     const anchorWait =
       Boolean(row.continuity.anchorSegmentId) &&
@@ -2481,14 +2848,12 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
                     url: await this.toVideoImageUrl(scene?.url || ''),
                   },
                 },
-                ...(topic.storeVisit?.faceImage?.url
+                ...(own.faceImage?.url
                   ? [
                       {
                         type: 'image_url',
                         image_url: {
-                          url: await this.toVideoImageUrl(
-                            topic.storeVisit.faceImage.url,
-                          ),
+                          url: await this.toVideoImageUrl(own.faceImage.url),
                         },
                       },
                     ]
@@ -2546,12 +2911,11 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
           : buildStoreVisitVideoTarget(segment.shot || 'broll', runtime);
       if (!engine) throw new BadRequestException('当前视频型号不支持连续生成');
       const voiceRuntime =
-        topic.storeVisit?.voiceId &&
-        supportsStoreVisitReferenceAudio(runtime.model)
+        own.voiceId && supportsStoreVisitReferenceAudio(runtime.model)
           ? await (
-              topic.storeVisit?.voiceSource === 'preset'
+              own.voiceSource === 'preset'
                 ? this.readVoiceRuntime()
-                : this.readVoiceRuntimeFor(topic.storeVisit?.voiceProviderId)
+                : this.readVoiceRuntimeFor(own.voiceProviderId)
             ).catch(() => undefined)
           : undefined;
       return await this.submitSegment({
@@ -2560,8 +2924,8 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
         index: index + 1,
         sceneUrl: scene?.url || '',
         voice: {
-          voiceId: String(topic.storeVisit?.voiceId || ''),
-          model: String(topic.storeVisit?.voiceModel || ''),
+          voiceId: String(own.voiceId || ''),
+          model: String(own.voiceModel || ''),
           runtime: voiceRuntime,
         },
         target:
@@ -2733,7 +3097,9 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     /** @description 统一音色模式的锚点段：只出干净人声、不要环境声，桌面端从它取出的声音作后面各段的参考 */
     cleanVoice?: boolean;
   }): Promise<DouyinOperationView> {
-    const { topic, segment, target, scope } = input;
+    const { segment, target, scope } = input;
+    // 导演模式：音色、出镜形象与人物库角色换成这一段说话人 / 同框主角的
+    const topic = dramaSegmentTopic(input.topic, segment);
     const runtime = target.runtime;
     const operationId = input.operationId || randomUUID();
     const setting = topic.storeVisit ?? {};
@@ -2994,7 +3360,47 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
         personName = persona?.name || '';
         personAppearance = persona?.appearance || '';
       }
+      // 导演模式同框的其他角色：多图参考时排在主角参考图后面一起交给模型
+      const companions =
+        multiReference && target.shot !== 'broll'
+          ? dramaSegmentCompanions(setting, segment)
+          : [];
+      if (companions.length) {
+        const lead = dramaSegmentLead(setting, segment);
+        personName = personName || lead?.name || '';
+        personAppearance = [
+          personAppearance || lead?.look || '',
+          `同框还有${companions.map((member) => `${member.name}${member.look ? `（${member.look}）` : ''}`).join('、')}，参考图按这个顺序排在主角参考图之后，各自长相不能混淆`,
+        ]
+          .filter(Boolean)
+          .join('；');
+      }
+      // 素材包排好的带素材首帧：只在自建 H3 首帧图生视频时用（参考生视频不会保住版式），由视频模型把标题、卖点和贴纸连画面一起动起来，
+      // 拼接时不再叠素材层（见 request.decorated）。接上一段尾帧拍的段，首帧本来就带着上一段的素材，同样标上
+      const decor =
+        opensource &&
+        !sceneVideo &&
+        !referenceAudio &&
+        !multiReference &&
+        !extraScenes.length &&
+        !openingMaterialUrl &&
+        !input.firstFrameUrl &&
+        storeVisitVisualSource(segment) !== 'generated'
+          ? decoratedFirstFrame(topic, segment.id)
+          : undefined;
+      const continuedDecor =
+        opensource && input.firstFrameUrl && input.previousVideoId
+          ? Boolean(
+              await this.operations.findOne({
+                'result.videoId': input.previousVideoId,
+                'request.decorated': { $exists: true },
+              }),
+            )
+          : false;
+      if (decor) request.decorated = decor.layoutKey;
+      else if (continuedDecor) request.decorated = 'continued';
       const firstFrameSource =
+        decor?.url ||
         input.firstFrameUrl ||
         (storeVisitVisualSource(segment) === 'generated'
           ? String(
@@ -3003,12 +3409,20 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
             )
           : input.sceneUrl);
       const openingMaterialImageIndex = openingMaterialUrl
-        ? (sceneVideo ? Number(Boolean(input.firstFrameUrl)) : 1 + extraScenes.length) +
-          Number(Boolean(multiReference && personReferenceUrl)) + 1
+        ? (sceneVideo
+            ? Number(Boolean(input.firstFrameUrl))
+            : 1 + extraScenes.length) +
+          Number(Boolean(multiReference && personReferenceUrl)) +
+          companions.length +
+          1
         : undefined;
-      const aspect = input.index === 1 && setting.openingMaterial !== undefined
-        ? undefined
-        : activeTemplateAspect(topic.videoTemplate);
+      // 带素材首帧本身就是成片画幅，不再按模板窗口比例裁
+      const aspect =
+        decor ||
+        continuedDecor ||
+        (input.index === 1 && setting.openingMaterial !== undefined)
+          ? undefined
+          : activeTemplateAspect(topic.videoTemplate);
       // AI 导演按场景图设计的运动：中文接在动作描述后给数眼，英文单独给自建 H3（中文会被念出来）
       const direction = freshShotDirection(topic, segment.id);
       const directionZh = describeDirectionZh(direction);
@@ -3043,11 +3457,20 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
       const prompt = opensource
         ? buildStoreVisitH3Prompt({
             ...promptInput,
-            action: describeDirectionEn(direction) || segment.action,
+            // 带素材首帧机位固定，只取导演写的画面动态，不要运镜
+            action:
+              (decor || continuedDecor
+                ? direction?.motion
+                : describeDirectionEn(direction)) || segment.action,
             continuation: input.continuationPrompt,
             continued: Boolean(input.firstFrameUrl),
             aspect,
             guideAudio: Boolean(guideAudio),
+            ...(decor
+              ? { decorated: decor.layout }
+              : continuedDecor
+                ? { decorated: 'overlay' as const }
+                : {}),
           })
         : buildStoreVisitNativePrompt(promptInput);
       const content: Array<Record<string, unknown>> = [
@@ -3076,7 +3499,10 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
           type: 'image_url',
           image_url: { url: await this.toVideoImageUrl(firstFrameSource) },
           role:
-            referenceAudio || multiReference || extraScenes.length || openingMaterialUrl
+            referenceAudio ||
+            multiReference ||
+            extraScenes.length ||
+            openingMaterialUrl
               ? 'reference_image'
               : 'first_frame',
         });
@@ -3091,6 +3517,14 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
         content.push({
           type: 'image_url',
           image_url: { url: await this.toVideoImageUrl(personReferenceUrl) },
+          role: 'reference_image',
+        });
+      for (const member of companions)
+        content.push({
+          type: 'image_url',
+          image_url: {
+            url: await this.toVideoImageUrl(dramaCastFaceUrl(member)),
+          },
           role: 'reference_image',
         });
       if (openingMaterialUrl)
@@ -3283,11 +3717,12 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     const segment = segments[index];
     if (!segment || !matchesStoreVisitRequest(topic, segment, row.request))
       throw new Error('分段已修改或删除，这段已取消，请重新生成');
+    const own = dramaSegmentSetting(setting, segment);
     const voiceRuntime = queued.voiceRuntime
       ? await (
-          setting.voiceSource === 'preset'
+          own.voiceSource === 'preset'
             ? this.readVoiceRuntime()
-            : this.readVoiceRuntimeFor(setting.voiceProviderId)
+            : this.readVoiceRuntimeFor(own.voiceProviderId)
         ).catch(() => undefined)
       : undefined;
     const shot = (['presenter', 'broll', 'experience'] as const).find(
@@ -3707,10 +4142,12 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
           topic?.storeVisit?.segments?.find(
             (item) => item.id === row.request?.previousSegmentId,
           )?.videoId !== row.request.previousVideoId) ||
-        (topic?.storeVisit?.voiceId || '') !== voiceId ||
+        (dramaSegmentSetting(topic?.storeVisit || {}, segment).voiceId ||
+          '') !== voiceId ||
         (row.request?.nativeAudio === true &&
-          describeStoreVisitVoice(topic?.storeVisit || {}) !==
-            row.request.voicePrompt);
+          describeStoreVisitVoice(
+            dramaSegmentSetting(topic?.storeVisit || {}, segment),
+          ) !== row.request.voicePrompt);
       if (!stale && row.segmentId) {
         await this.repository.updateStoreVisitSegment(
           row.topicId,
@@ -4028,7 +4465,7 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
     scope: DouyinScope,
     anchor?: DouyinStoreVisitVoiceAnchor,
   ): Promise<{ buffer: Buffer; seconds: number; engine: string }> {
-    const setting = topic.storeVisit || {};
+    const setting = dramaSegmentSetting(topic.storeVisit || {}, segment);
     const engine =
       setting.speechEngine || (setting.voiceId ? 'cosyvoice' : 'qwen3-tts');
     let sample: { buffer: Buffer; seconds: number } | undefined;

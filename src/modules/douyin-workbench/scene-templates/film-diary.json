@@ -1,0 +1,37 @@
+{
+  "name": "胶片日记",
+  "description": "暗房深棕底上一张奶白边胶片照，宋体浅色小标题，琥珀色帧号印在照片角上，安静、电影感、带情绪",
+  "suits": ["vlog", "旅行", "咖啡", "夜景", "日常", "街拍", "散步", "独处"],
+  "scriptHint": "标题像胶片日记里的一句旁白，安静、带情绪的短句；小字像照片背面随手写的备注",
+  "order": 70,
+  "base": "film",
+  "tone": "light",
+  "transition": { "type": "fadeblack", "duration": 0.6 },
+  "colors": { "darkroom": "#1C1916", "cream": "#F2E8D5", "amber": "#FF9A3C" },
+  "background": { "color": "darkroom", "pattern": "none" },
+  "window": {
+    "side": 76, "gap": 76, "bottom": 1420, "fit": "fit", "maxRatio": 1.5, "center": true,
+    "card": { "color": "cream", "inset": 14, "foot": 0, "shadow": false }
+  },
+  "title": { "font": "serif", "max": 96, "top": 214, "step": 120, "side": 76, "align": "left", "fill": "cream", "spacing": 0.08 },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 22, "color": "cream", "alpha": 0.72, "spacing": 0.3,
+      "at": "canvas-top-left", "dx": 76, "dy": 96, "delay": 0 },
+    { "kind": "text", "text": "135 FILM", "font": "bold", "size": 22, "color": "amber", "spacing": 0.3,
+      "at": "canvas-top-right", "align": "top-right", "dx": -76, "dy": 96, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 22, "color": "cream", "alpha": 0.6, "spacing": 0.32,
+      "at": "title-below", "dx": 2, "dy": 20, "delay": 0.4 },
+    { "kind": "text", "text": "FRAME {no}", "font": "bold", "size": 28, "color": "amber", "alpha": 0.92, "spacing": 0.12,
+      "at": "window-bottom-right", "align": "bottom-right", "dx": -28, "dy": -24, "delay": 0.6 },
+    { "kind": "text", "text": "{caption}", "font": "kai", "size": 32, "color": "cream", "alpha": 0.9, "spacing": 0.04, "maxWidth": 820,
+      "at": "card-bottom-left", "align": "top-left", "dx": 0, "dy": 30, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "line", "size": 928, "height": 2, "color": "cream", "alpha": 0.28, "at": "canvas-top-left", "dx": 76, "dy": 146, "delay": 0 },
+    { "kind": "circle", "size": 14, "color": "amber", "at": "canvas-top-right", "align": "top-right", "dx": -210, "dy": 102, "delay": 0.1 }
+  ],
+  "tag": { "kind": "sticker", "text": "FRAME {no} · {brand}", "font": "bold", "size": 24, "color": "darkroom", "fill": "amber", "radius": 4, "spacing": 0.1,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "medium", "size": 30, "color": "darkroom", "fill": "cream", "radius": 4 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "medium", "size": 22, "color": "cream", "fill": "darkroom", "stroke": "cream", "strokeWidth": 2, "radius": 4 }
+}

@@ -1,0 +1,48 @@
+{
+  "name": "科技取景框",
+  "description": "深蓝黑网格底，照片四角青色取景框，白色粗体标题带青色投影，红点 REC 与机位编号，酷、科技、像在执行任务",
+  "suits": ["数码", "电竞", "密室", "剧本杀", "科技展", "汽车", "潮玩", "VR"],
+  "scriptHint": "标题短促、有冲击力，像游戏任务名或发布会口号；小字像系统提示，一句话说清亮点",
+  "order": 100,
+  "base": "cinema",
+  "tone": "light",
+  "transition": { "type": "slideup", "duration": 0.35 },
+  "colors": { "void": "#0A0F1E", "cyan": "#36E2FF", "ice": "#E8F6FF", "alert": "#FF3D5A" },
+  "background": { "color": "void", "pattern": "grid", "patternColor": "cyan", "patternAlpha": 0.09, "gap": 54 },
+  "window": { "side": 84, "gap": 132, "bottom": 1410, "fit": "fit", "maxRatio": 1.6, "center": false },
+  "title": {
+    "font": "bold", "max": 118, "top": 226, "step": 138, "side": 72, "align": "left",
+    "fill": "ice", "stroke": "ice", "strokeWidth": 1,
+    "shadow": { "dx": 6, "dy": 6, "color": "cyan", "alpha": 0.85 }, "spacing": 0.04
+  },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 22, "color": "cyan", "spacing": 0.3,
+      "at": "canvas-top-left", "dx": 72, "dy": 96, "delay": 0 },
+    { "kind": "text", "text": "REC", "font": "bold", "size": 24, "color": "alert", "spacing": 0.2,
+      "at": "canvas-top-right", "align": "top-right", "dx": -72, "dy": 96, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 20, "color": "cyan", "spacing": 0.35,
+      "at": "title-below", "dx": 2, "dy": 18, "delay": 0.4 },
+    { "kind": "sticker", "text": "CAM {no}", "font": "medium", "size": 20, "color": "cyan", "fill": "void", "radius": 2, "spacing": 0.2,
+      "at": "window-top-left", "dx": 36, "dy": 30, "delay": 0.5 },
+    { "kind": "text", "text": "> {caption}", "font": "medium", "size": 30, "color": "ice", "spacing": 0.04, "maxWidth": 760,
+      "at": "window-bottom-left", "align": "top-left", "dx": 0, "dy": 40, "delay": 0.7, "enter": "rise" },
+    { "kind": "text", "text": "{label}", "font": "medium", "size": 20, "color": "cyan", "spacing": 0.2,
+      "at": "window-bottom-right", "align": "top-right", "dx": 0, "dy": 46, "delay": 0.8 }
+  ],
+  "decorations": [
+    { "kind": "circle", "size": 18, "color": "alert", "at": "canvas-top-right", "align": "top-right", "dx": -140, "dy": 102, "delay": 0 },
+    { "kind": "line", "size": 936, "height": 2, "color": "cyan", "alpha": 0.4, "at": "canvas-top-left", "dx": 72, "dy": 146, "delay": 0 },
+    { "kind": "line", "size": 64, "height": 6, "color": "cyan", "at": "window-top-left", "align": "top-left", "dx": -16, "dy": -16, "delay": 0.3 },
+    { "kind": "line", "size": 6, "height": 64, "color": "cyan", "at": "window-top-left", "align": "top-left", "dx": -16, "dy": -16, "delay": 0.3 },
+    { "kind": "line", "size": 64, "height": 6, "color": "cyan", "at": "window-top-right", "align": "top-right", "dx": 16, "dy": -16, "delay": 0.3 },
+    { "kind": "line", "size": 6, "height": 64, "color": "cyan", "at": "window-top-right", "align": "top-right", "dx": 16, "dy": -16, "delay": 0.3 },
+    { "kind": "line", "size": 64, "height": 6, "color": "cyan", "at": "window-bottom-left", "align": "bottom-left", "dx": -16, "dy": 16, "delay": 0.3 },
+    { "kind": "line", "size": 6, "height": 64, "color": "cyan", "at": "window-bottom-left", "align": "bottom-left", "dx": -16, "dy": 16, "delay": 0.3 },
+    { "kind": "line", "size": 64, "height": 6, "color": "cyan", "at": "window-bottom-right", "align": "bottom-right", "dx": 16, "dy": 16, "delay": 0.3 },
+    { "kind": "line", "size": 6, "height": 64, "color": "cyan", "at": "window-bottom-right", "align": "bottom-right", "dx": 16, "dy": 16, "delay": 0.3 }
+  ],
+  "tag": { "kind": "sticker", "text": "CAM {no} · {brand}", "font": "medium", "size": 22, "color": "cyan", "fill": "void", "stroke": "cyan", "strokeWidth": 2, "radius": 2, "spacing": 0.15,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "bold", "size": 30, "color": "void", "fill": "cyan", "radius": 2 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "medium", "size": 20, "color": "cyan", "fill": "void", "stroke": "cyan", "strokeWidth": 2, "radius": 2 }
+}

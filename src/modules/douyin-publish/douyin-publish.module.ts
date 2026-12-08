@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BehaviorModule } from '../behavior/behavior.module.js';
 import { AdminModule } from '../admin/admin.module.js';
 import { DataSourceModule } from '../data-source/data-source.module.js';
 import { DouyinWorkbenchModule } from '../douyin-workbench/douyin-workbench.module.js';
@@ -18,7 +19,12 @@ import { DouyinPublishWebhookService } from './services/douyin-publish-webhook.s
  * @keyword-en douyin-publish-module, qr-publishing
  */
 @Module({
-  imports: [AdminModule, DataSourceModule, DouyinWorkbenchModule],
+  imports: [
+    AdminModule,
+    BehaviorModule,
+    DataSourceModule,
+    DouyinWorkbenchModule,
+  ],
   controllers: [
     DouyinPublishController,
     DouyinPublishTaskController,

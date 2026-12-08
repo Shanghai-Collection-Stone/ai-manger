@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { AliyunConfigService } from '../../aliyun-config/services/aliyun-config.service.js';
 import { createHmac, randomUUID } from 'crypto';
+import { createReadStream } from 'fs';
+import { request as httpsRequest } from 'https';
 import { extname } from 'path';
 
 /**
@@ -21,8 +23,11 @@ import { extname } from 'path';
  * @keyword-en oss-storage, post-policy-signature, delete-object
  */
 
-/** @description 对象场景，决定对象前缀与大小上限；`audio` 只给服务端上传探店配音与克隆录音用，不签发直传票据。 */
-export type OssUploadScene = 'video' | 'poster' | 'audio';
+/**
+ * @description 对象场景，决定对象前缀与大小上限；`audio` 只给服务端上传探店配音与克隆录音用，不签发直传票据；
+ *   `drive` 是团队网盘文件（下载走签名链接），上限取 `NETDISK_MAX_FILE_BYTES`，默认 1GB。
+ */
+export type OssUploadScene = 'video' | 'poster' | 'audio' | 'drive';
 
 /**
  * @description 签发给前端的直传票据，字段与桌面端 `ossDirectUpload.js` 逐字对应。
@@ -43,6 +48,8 @@ export interface OssUploadTicket {
 const DEFAULT_VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /** @description 默认封面单文件上限 10MB，抓帧出来的 JPEG 远小于此。 */
 const DEFAULT_POSTER_MAX_BYTES = 10 * 1024 * 1024;
+/** @description 默认网盘单文件上限 1GB。 */
+const DEFAULT_DRIVE_MAX_BYTES = 1024 * 1024 * 1024;
 /** @description 票据默认有效期，够传完一个大文件的握手时间，又不至于长期可复用。 */
 const DEFAULT_EXPIRE_SECONDS = 15 * 60;
 /** @description 对象键根前缀。 */
@@ -151,12 +158,14 @@ export class OssStorageService {
     const raw =
       scene === 'poster'
         ? process.env.OSS_POSTER_MAX_BYTES
-        : process.env.OSS_VIDEO_MAX_BYTES;
+        : scene === 'drive'
+          ? process.env.NETDISK_MAX_FILE_BYTES
+          : process.env.OSS_VIDEO_MAX_BYTES;
     const parsed = Number(String(raw ?? '').trim());
     if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
-    return scene === 'poster'
-      ? DEFAULT_POSTER_MAX_BYTES
-      : DEFAULT_VIDEO_MAX_BYTES;
+    if (scene === 'poster') return DEFAULT_POSTER_MAX_BYTES;
+    if (scene === 'drive') return DEFAULT_DRIVE_MAX_BYTES;
+    return DEFAULT_VIDEO_MAX_BYTES;
   }
 
   /**
@@ -380,6 +389,174 @@ export class OssStorageService {
       throw new Error(`OSS_PUT_FAILED_${response.status}`);
     }
     return this.publicUrl(objectKey);
+  }
+
+  /**
+   * @description 对象的完整访问地址（bucket 默认外网域名，不走 CDN），键按段编码。
+   * @keyword-cn 对象地址
+   * @keyword-en object-url
+   * @param {string} key - 对象键。
+   * @returns {string} 地址。
+   */
+  private objectUrl(key: string): string {
+    const config = this.requireConfig();
+    return `https://${config.bucket}.${config.endpoint}/${key
+      .split('/')
+      .map((segment) => encodeURIComponent(segment))
+      .join('/')}`;
+  }
+
+  /**
+   * @description 签一个有时效的 GET 下载链接（V1 URL 签名：`GET\n\n\n<Expires>\n/bucket/key[?response-*]`）。
+   *   网盘文件按私有对象对待，bucket 是否公共读都用这个链接；`downloadName` 会写进
+   *   `response-content-disposition`，让浏览器和 curl 拿到原始文件名。
+   * @keyword-cn 签名下载链接, 私有对象下载
+   * @keyword-en signed-get-url, private-object-download
+   * @param {string} key - 对象键。
+   * @param {number} expiresInSeconds - 有效期秒数（1–86400）。
+   * @param {{downloadName?: string, inline?: boolean}} [options] - 下载文件名与是否内联展示。
+   * @returns {string} 签名链接。
+   */
+  signedGetUrl(
+    key: string,
+    expiresInSeconds: number,
+    options: { downloadName?: string; inline?: boolean } = {},
+  ): string {
+    const config = this.requireConfig();
+    const objectKey = String(key ?? '').replace(/^\/+/, '');
+    const ttl = Math.min(Math.max(Math.floor(expiresInSeconds) || 0, 1), 86400);
+    const expires = Math.floor(Date.now() / 1000) + ttl;
+    const subresources: Array<[string, string]> = [];
+    if (options.downloadName) {
+      subresources.push([
+        'response-content-disposition',
+        `${options.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(options.downloadName)}`,
+      ]);
+    }
+    const canonical =
+      `/${config.bucket}/${objectKey}` +
+      (subresources.length
+        ? `?${subresources.map(([name, value]) => `${name}=${value}`).join('&')}`
+        : '');
+    const signature = createHmac('sha1', config.accessKeySecret)
+      .update(`GET\n\n\n${expires}\n${canonical}`, 'utf8')
+      .digest('base64');
+    const query = new URLSearchParams({
+      OSSAccessKeyId: config.accessKeyId,
+      Expires: String(expires),
+      Signature: signature,
+    });
+    for (const [name, value] of subresources) query.set(name, value);
+    return `${this.objectUrl(objectKey)}?${query.toString()}`;
+  }
+
+  /**
+   * @description 查对象是否存在及大小（HEAD，V1 头签名）。不存在返回 null；其他非 2xx 抛错。
+   *   网盘直传完成登记前用它核对大小，客户端自报的大小不作数。
+   * @keyword-cn 查询对象, 核对大小
+   * @keyword-en head-object, verify-size
+   * @param {string} key - 对象键。
+   * @returns {Promise<{sizeBytes: number, contentType: string} | null>} 对象信息。
+   */
+  async headObject(
+    key: string,
+  ): Promise<{ sizeBytes: number; contentType: string } | null> {
+    const config = this.requireConfig();
+    const objectKey = String(key ?? '').replace(/^\/+/, '');
+    const date = new Date().toUTCString();
+    const signature = createHmac('sha1', config.accessKeySecret)
+      .update(`HEAD\n\n\n${date}\n/${config.bucket}/${objectKey}`, 'utf8')
+      .digest('base64');
+    const response = await fetch(this.objectUrl(objectKey), {
+      method: 'HEAD',
+      headers: {
+        Date: date,
+        Authorization: `OSS ${config.accessKeyId}:${signature}`,
+      },
+      signal: AbortSignal.timeout(30 * 1000),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`OSS_HEAD_FAILED_${response.status}`);
+    return {
+      sizeBytes: Number(response.headers.get('content-length') ?? 0),
+      contentType: response.headers.get('content-type') ?? '',
+    };
+  }
+
+  /**
+   * @description 读取对象的前 `maxBytes` 字节（Range 请求走签名链接），给网盘读文本、生成缩略图用。
+   * @keyword-cn 读取对象内容, 范围读取
+   * @keyword-en read-object-range, ranged-get
+   * @param {string} key - 对象键。
+   * @param {number} maxBytes - 最多读取的字节数。
+   * @returns {Promise<Buffer>} 内容。
+   */
+  async readObject(key: string, maxBytes: number): Promise<Buffer> {
+    const response = await fetch(this.signedGetUrl(key, 300), {
+      headers: { Range: `bytes=0-${Math.max(0, Math.floor(maxBytes) - 1)}` },
+      signal: AbortSignal.timeout(60 * 1000),
+    });
+    if (!response.ok) throw new Error(`OSS_GET_FAILED_${response.status}`);
+    const data = Buffer.from(await response.arrayBuffer());
+    return data.length > maxBytes ? data.subarray(0, maxBytes) : data;
+  }
+
+  /**
+   * @description 把本地文件流式上传成一个对象（PUT，V1 头签名，显式 Content-Length），
+   *   用于网盘「从链接上传」先落临时文件再转存，大文件不整段进内存。
+   * @keyword-cn 文件流上传, 大文件转存
+   * @keyword-en put-object-from-file, stream-upload
+   * @param {string} key - 对象键。
+   * @param {string} filePath - 本地文件路径。
+   * @param {number} sizeBytes - 文件字节数。
+   * @param {string} contentType - MIME 类型。
+   * @returns {Promise<void>} 上传完成。
+   * @throws {Error} 非 2xx 响应时抛出 `OSS_PUT_FAILED_<status>`。
+   */
+  async putObjectFromFile(
+    key: string,
+    filePath: string,
+    sizeBytes: number,
+    contentType: string,
+  ): Promise<void> {
+    const config = this.requireConfig();
+    const objectKey = String(key ?? '').replace(/^\/+/, '');
+    const date = new Date().toUTCString();
+    const signature = createHmac('sha1', config.accessKeySecret)
+      .update(
+        `PUT\n\n${contentType}\n${date}\n/${config.bucket}/${objectKey}`,
+        'utf8',
+      )
+      .digest('base64');
+    const url = new URL(this.objectUrl(objectKey));
+    await new Promise<void>((resolve, reject) => {
+      const req = httpsRequest(
+        url,
+        {
+          method: 'PUT',
+          headers: {
+            Date: date,
+            'Content-Type': contentType,
+            'Content-Length': String(sizeBytes),
+            Authorization: `OSS ${config.accessKeyId}:${signature}`,
+          },
+          timeout: 30 * 60 * 1000,
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => {
+            const status = res.statusCode ?? 0;
+            if (status >= 200 && status < 300) resolve();
+            else reject(new Error(`OSS_PUT_FAILED_${status}`));
+          });
+        },
+      );
+      req.on('timeout', () => req.destroy(new Error('OSS_PUT_TIMEOUT')));
+      req.on('error', reject);
+      const stream = createReadStream(filePath);
+      stream.on('error', (error) => req.destroy(error));
+      stream.pipe(req);
+    });
   }
 
   /**

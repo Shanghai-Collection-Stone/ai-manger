@@ -2,6 +2,8 @@ import {
   musicNameFromFile,
   normalizeBackgroundMusic,
   normalizeMusicCategory,
+  pickAutoTrack,
+  readMusicMood,
   sniffMusicFormat,
 } from './douyin-music-rules.js';
 
@@ -51,7 +53,7 @@ describe('douyin music rules', () => {
     ).toBe(100);
     expect(
       normalizeBackgroundMusic({ trackId: -3, volume: 0 }, undefined, now),
-    ).toEqual({ trackId: 0, volume: 1, updatedAt: now });
+    ).toEqual({ trackId: 0, volume: 1, updatedAt: now, source: 'user' });
     expect(
       normalizeBackgroundMusic({ trackId: 5 }, undefined, now).volume,
     ).toBe(25);
@@ -64,5 +66,48 @@ describe('douyin music rules', () => {
     expect(musicNameFromFile('.mp3')).toBe('未命名音乐');
     expect(normalizeMusicCategory('warm')).toBe('warm');
     expect(normalizeMusicCategory('constructor')).toBe('other');
+  });
+
+  it('用户改了曲目或音量记为用户选的；原样再存一次保留原来源（AI 选的仍可被换）', () => {
+    const before = new Date('2026-12-01T00:00:00Z');
+    const now = new Date('2026-12-01T01:00:00Z');
+    const ai = {
+      trackId: 5,
+      volume: 25,
+      updatedAt: before,
+      source: 'ai' as const,
+    };
+    expect(
+      normalizeBackgroundMusic({ trackId: 5, volume: 25 }, ai, now),
+    ).toEqual(ai);
+    expect(
+      normalizeBackgroundMusic({ trackId: 5, volume: 40 }, ai, now),
+    ).toEqual({ trackId: 5, volume: 40, updatedAt: now, source: 'user' });
+    expect(
+      normalizeBackgroundMusic({ trackId: 0, volume: 25 }, ai, now).source,
+    ).toBe('user');
+  });
+
+  it('导演给的风格认英文键和中文名，认不出不算', () => {
+    expect(readMusicMood('warm')).toBe('warm');
+    expect(readMusicMood('温馨')).toBe('warm');
+    expect(readMusicMood(' 动感 ')).toBe('energetic');
+    expect(readMusicMood('摇滚')).toBeUndefined();
+    expect(readMusicMood(undefined)).toBeUndefined();
+  });
+
+  it('自动选曲：风格内按选题轮着挑；风格没曲子时从全部挑；曲库空返回 0；归档的不选', () => {
+    const tracks = [
+      { id: 3, category: 'warm' as const },
+      { id: 1, category: 'warm' as const },
+      { id: 2, category: 'upbeat' as const },
+      { id: 9, category: 'warm' as const, status: 'archived' },
+    ];
+    expect(pickAutoTrack(tracks, 'warm', 2)).toBe(1);
+    expect(pickAutoTrack(tracks, 'warm', 3)).toBe(3);
+    expect(pickAutoTrack(tracks, 'warm', 3)).toBe(3);
+    expect(pickAutoTrack(tracks, 'guofeng', 0)).toBe(1);
+    expect(pickAutoTrack(tracks, undefined, 1)).toBe(2);
+    expect(pickAutoTrack([], 'warm', 1)).toBe(0);
   });
 });

@@ -1,0 +1,39 @@
+{
+  "name": "撞色海报",
+  "description": "柠檬黄底配黑色粗边照片，白色胖字标题带黑描边和硬投影斜压在照片上沿，红色段号贴纸、气泡说明和颜料点，抢眼、促销、开业感",
+  "suits": ["开业", "团购", "促销", "新品", "快餐", "奶茶", "活动", "打卡"],
+  "scriptHint": "标题像海报大字，直给卖点或价格，4 到 6 个字一行；小字是一句带感叹的口号",
+  "order": 50,
+  "base": "pop",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.4 },
+  "colors": { "lemon": "#FFD23F", "jet": "#111111", "red": "#FF3B30", "sky": "#3A86FF" },
+  "background": { "color": "lemon", "pattern": "none" },
+  "window": {
+    "side": 48, "gap": -56, "bottom": 1490, "fit": "fill",
+    "card": { "color": "jet", "inset": 10, "foot": 0, "shadow": false }
+  },
+  "title": {
+    "font": "chunky", "max": 166, "top": 108, "step": 152, "side": 54, "align": "left",
+    "fill": "white", "stroke": "jet", "strokeWidth": 12,
+    "shadow": { "dx": 10, "dy": 12, "color": "jet", "alpha": 1 }, "tilt": -4, "stagger": 40, "spacing": 0.02
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "chunky", "size": 28, "color": "lemon", "fill": "jet", "tilt": 3,
+      "at": "canvas-top-right", "dx": -48, "dy": 40, "delay": 0 },
+    { "kind": "sticker", "text": "NO.{no}", "font": "chunky", "size": 30, "color": "white", "fill": "red", "stroke": "jet", "strokeWidth": 4, "tilt": -6,
+      "at": "window-bottom-left", "align": "bottom-left", "dx": 28, "dy": -36, "delay": 0.6, "enter": "rise" },
+    { "kind": "bubble", "text": "{caption}", "font": "chunky", "size": 44, "color": "jet", "fill": "white", "stroke": "jet", "strokeWidth": 5,
+      "tilt": 4, "maxWidth": 560, "at": "window-bottom-right", "align": "bottom-right", "dx": 12, "dy": -60, "delay": 0.9, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "star", "size": 92, "color": "sky", "ink": "jet", "strokeWidth": 4, "tilt": 12, "at": "title-end", "dx": 6, "dy": -18, "delay": 0.35 },
+    { "kind": "splatter", "size": 200, "height": 110, "color": "red", "at": "window-top-right", "align": "center", "dx": -40, "dy": 10, "delay": 0.3 },
+    { "kind": "sparkle", "size": 70, "color": "white", "ink": "jet", "strokeWidth": 4, "at": "window-top-left", "align": "center", "dx": 36, "dy": 60, "delay": 0.5 },
+    { "kind": "stripes", "size": 180, "height": 130, "color": "jet", "count": 3, "strokeWidth": 14, "at": "canvas-bottom-right", "align": "bottom-right", "dx": 6, "dy": 6, "delay": 0.1 }
+  ],
+  "tag": { "kind": "sticker", "text": "NO.{no} {brand}", "font": "chunky", "size": 28, "color": "lemon", "fill": "jet", "tilt": -3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "chunky", "size": 32, "color": "jet", "fill": "lemon", "stroke": "jet", "strokeWidth": 4, "tilt": -3 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "chunky", "size": 26, "color": "jet", "fill": "lemon", "stroke": "jet", "strokeWidth": 3 }
+}

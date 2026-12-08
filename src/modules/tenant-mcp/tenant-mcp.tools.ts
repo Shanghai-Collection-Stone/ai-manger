@@ -26,6 +26,49 @@ const content = {
     .optional(),
 };
 
+/** @keyword-en mcp-schema, drive-path */
+const drivePath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .describe(
+    '完整路径，以 / 开头，如 /成员/张三/偏好/文章生成.md 或 /团队知识/门店/某店.md',
+  );
+/** @keyword-en mcp-schema, drive-tag */
+const driveTag = z.string().trim().min(1).max(40);
+/** @keyword-en mcp-schema, drive-owner */
+const driveOwner = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .describe('成员名（个人目录名、显示名或用户名），「我」表示自己');
+/** @keyword-en mcp-schema, drive-kind */
+const driveKind = z.enum([
+  'markdown',
+  'text',
+  'image',
+  'pdf',
+  'video',
+  'audio',
+  'office',
+  'archive',
+  'other',
+]);
+/** @keyword-en mcp-schema, drive-summary */
+const driveSummary = z
+  .string()
+  .max(500)
+  .describe('一句话说明它是什么，方便以后按摘要精筛');
+/** @keyword-en mcp-schema, drive-conflict */
+const driveConflict = z
+  .enum(['error', 'rename', 'overwrite'])
+  .default('error')
+  .describe(
+    '目标已存在时：error=报错（默认），rename=自动改名，overwrite=覆盖',
+  );
+
 /** @keyword-en mcp-schema, douyin-topic */
 const topicId = id.describe('脚本（子选题）ID，来自 douyin_workspace');
 /** @keyword-en mcp-schema, douyin-segment */
@@ -489,10 +532,328 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
+  memory_overview: {
+    title: '团队记忆总览',
+    description:
+      '先调用这个：返回我是谁、我的个人目录、我能写哪些地方（个人目录以外是团队区域，成员设为团队的目录也可写）、成员目录、笔记写法和推荐用法。',
+    schema: z.object({}).strict(),
+  },
+  memory_tags: {
+    title: '记忆标签列表',
+    description:
+      '列出团队共享的标签（名称、用途说明、别名、使用数），按使用数排序。写笔记时在属性 tags 或正文 #标签 里优先复用这些名字（没见过的会自动建立）；也可以拿来给 memory_search 筛选。path / owner 只统计某个目录或某位成员，query 按名称、别名或说明过滤。',
+    schema: z
+      .object({
+        path: drivePath.optional(),
+        owner: driveOwner.optional(),
+        query: z.string().trim().min(1).max(40).optional(),
+      })
+      .strict(),
+  },
+  memory_search: {
+    title: '检索记忆',
+    description:
+      '检索笔记与附件，只返回元数据（路径、标题、类型、标签、摘要、所属成员、版本）和关键词命中片段 snippet，不返回正文。keyword 搜文件名、摘要与笔记全文；tags 按标签（match=all 全部命中，any 命中任一）；types 按笔记属性 type（如 作品、偏好、分类）；可叠加 path（目录前缀）、owner（成员名，「我」表示自己）、kinds（文件类别）与更新时间。拿到结果后用 memory_read 读全文。',
+    schema: z
+      .object({
+        keyword: z.string().trim().min(1).max(100).optional(),
+        tags: z.array(driveTag).max(20).optional(),
+        match: z.enum(['all', 'any']).default('all'),
+        types: z.array(z.string().trim().min(1).max(40)).max(10).optional(),
+        path: drivePath.optional(),
+        owner: driveOwner.optional(),
+        kinds: z.array(driveKind).max(9).optional(),
+        updatedAfter: z
+          .string()
+          .max(40)
+          .optional()
+          .describe('ISO 时间，如 2026-11-01'),
+        updatedBefore: z.string().max(40).optional().describe('ISO 时间'),
+        limit: z.number().int().min(1).max(100).default(30),
+        offset: z.number().int().min(0).max(100000).default(0),
+      })
+      .strict(),
+  },
+  memory_list: {
+    title: '列出记忆目录',
+    description:
+      '列出目录内容（文件夹在前），默认只列直接子项，depth 最大 3。根目录 / 下有「成员」目录（每位成员一个个人目录），其余目录是团队区域。按主题找内容请先用 memory_search。',
+    schema: z
+      .object({
+        path: drivePath.default('/'),
+        depth: z.number().int().min(1).max(3).default(1),
+        limit: z.number().int().min(1).max(500).default(200),
+        offset: z.number().int().min(0).max(100000).default(0),
+      })
+      .strict(),
+  },
+  memory_read: {
+    title: '读取笔记或附件',
+    description:
+      '读笔记：返回正文（按字符分段，nextOffset 不为空时继续读）、属性、版本号 version、出链 outgoing（[[链接]] 指向哪里，exists=false 是还没写的笔记）与反链 backlinks（哪些笔记链接到它）。读附件：图片返回缩略图可直接看，PDF、视频等返回 15 分钟有效的下载链接，并附引用它的笔记。笔记路径可以省略 .md。',
+    schema: z
+      .object({
+        path: drivePath,
+        offset: z.number().int().min(0).max(100_000_000).default(0),
+        length: z.number().int().min(1).max(100000).default(20000),
+      })
+      .strict(),
+  },
+  memory_context: {
+    title: '相关记忆',
+    description:
+      '顺着链接找相关记忆：从一篇笔记（或附件）出发，沿出链和反链走 1–2 步（depth），返回相关笔记的路径、标题、摘要、标签与关系（links-to=这篇链接到它，linked-from=它链接到这篇），以及这篇里还没写的链接目标。需要细节再 memory_read。',
+    schema: z
+      .object({
+        path: drivePath,
+        depth: z.number().int().min(1).max(2).default(1),
+        limit: z.number().int().min(1).max(100).default(30),
+      })
+      .strict(),
+  },
+  memory_data: {
+    title: '读业务数据',
+    description:
+      '读笔记里 ![[data:类型/ID]] 引用的业务数据（本租户的，一次最多 30 个）：douyin-topic/脚本ID（抖音脚本：标题、归属人、状态、脚本开头、成片、发布链接与最新播放点赞等数据）、douyin-work/作品ID（抖音发布作品）、xhs-topic/子选题ID（小红书选题：文章开头、发布链接与浏览点赞等数据）、article/文章ID（文章库文章）、video/视频ID（视频库视频）。作品笔记（type: work）开头都有这样的引用，复盘作品表现、写分类总结时用它拿最新数据；related 是关联的其他引用（脚本的成片、作品的脚本），可以接着读。',
+    schema: z
+      .object({
+        refs: z
+          .array(z.string().trim().min(1).max(120))
+          .min(1)
+          .max(30)
+          .describe(
+            '数据引用，如 ["douyin-topic/12", "xhs-topic/8"]，可带 data: 前缀',
+          ),
+      })
+      .strict(),
+  },
+  memory_write: {
+    title: '写笔记',
+    description:
+      '新建一篇 markdown 笔记（UTF-8，最多 1MB；路径没写 .md 会自动补上，缺失的上级目录自动创建）。写法同 Obsidian：用 [[笔记名]] 链接其他笔记，![[文件名]] 嵌入附件，开头可写 --- 包起来的 YAML 属性（type、tags、aliases、summary 等），正文 #标签 也会识别。已存在时默认报错：改一段用 memory_edit，追加用 memory_append；确实要整篇覆盖，先 memory_read 再带 baseVersion=当前版本；conflict="rename" 另存为新名字。个人的写到自己的个人目录，团队共享的写到个人目录以外。',
+    schema: z
+      .object({
+        path: drivePath,
+        content: z.string().max(1024 * 1024),
+        baseVersion: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('整篇覆盖已有笔记时必填：memory_read 返回的 note.version'),
+        conflict: z
+          .enum(['error', 'rename'])
+          .default('error')
+          .describe(
+            '已存在且没带 baseVersion 时：error=报错（默认），rename=自动改名另存',
+          ),
+      })
+      .strict(),
+  },
+  memory_edit: {
+    title: '局部修改笔记',
+    description:
+      '按顺序把每处 oldText 替换成 newText，oldText 必须在笔记里恰好出现一次（原样复制，含空格和换行；不唯一时多带些上下文）。比整篇覆盖安全：不会冲掉别人同时写的其他段落。带 baseVersion 时版本对不上会报冲突。',
+    schema: z
+      .object({
+        path: drivePath,
+        edits: z
+          .array(
+            z
+              .object({
+                oldText: z.string().min(1).max(100000),
+                newText: z.string().max(1024 * 1024),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(50),
+        baseVersion: z.number().int().min(0).optional(),
+      })
+      .strict(),
+  },
+  memory_append: {
+    title: '追加到笔记',
+    description:
+      '把 text 追加到笔记里：给了 heading 就追加到这个标题那一节的末尾（没有这个标题就在文末新建二级标题），不给就追加到文末。笔记不存在时默认新建（createIfMissing=false 则报错）。适合记日志、补充结论；并发追加会自动重试，不会互相覆盖。',
+    schema: z
+      .object({
+        path: drivePath,
+        text: z
+          .string()
+          .min(1)
+          .max(1024 * 1024),
+        heading: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('标题文字，如「自动总结」或「2026-12-07」'),
+        createIfMissing: z.boolean().default(true),
+      })
+      .strict(),
+  },
+  memory_history: {
+    title: '笔记版本历史',
+    description:
+      '每次写入都会留一个版本。不传 version 列出版本（版本号、原因、谁、渠道、时间）；传 version 返回那个版本的正文。笔记被删除后 30 天内仍能按原路径查到删除前的版本。',
+    schema: z
+      .object({
+        path: drivePath,
+        version: z.number().int().min(1).optional(),
+        limit: z.number().int().min(1).max(100).default(20),
+        offset: z.number().int().min(0).max(100000).default(0),
+      })
+      .strict(),
+  },
+  memory_restore: {
+    title: '恢复笔记版本',
+    description:
+      '把笔记恢复成某个版本的内容（作为新版本写入，原有版本都保留）；笔记已被删除时在原路径重建。先用 memory_history 找到版本号。',
+    schema: z
+      .object({ path: drivePath, version: z.number().int().min(1) })
+      .strict(),
+  },
+  memory_move: {
+    title: '移动或改名',
+    description:
+      '把笔记、附件或文件夹移动/改名到 to（新的完整路径），文件夹连同内容一起移动。其他笔记里指向它的 [[旧名]] 和 [[路径/旧名]] 会自动改成新名字。目标已存在默认报错，conflict="rename" 自动改名。',
+    schema: z
+      .object({
+        from: drivePath,
+        to: drivePath,
+        conflict: z.enum(['error', 'rename']).default('error'),
+      })
+      .strict(),
+  },
+  memory_delete: {
+    title: '删除',
+    description:
+      '删除笔记、附件或文件夹，非空文件夹需要 recursive=true。指向它的链接会变回「还没写」。笔记 30 天内可用 memory_restore 按原路径恢复；附件删除后不能恢复。个人目录本身不能删。',
+    schema: z
+      .object({ path: drivePath, recursive: z.boolean().default(false) })
+      .strict(),
+  },
+  memory_mkdir: {
+    title: '新建目录',
+    description: '新建目录（缺失的上级目录一并创建），已存在时直接返回。',
+    schema: z.object({ path: drivePath }).strict(),
+  },
+  memory_set_access: {
+    title: '设置共享范围',
+    description:
+      '个人目录里的目录或笔记：access="team" 设为团队，全体成员可写（子孙一并生效）；access="personal" 设回个人，只有主人可写。只有主人或管理员可以设置；个人目录以外本来就是团队区域。',
+    schema: z
+      .object({ path: drivePath, access: z.enum(['team', 'personal']) })
+      .strict(),
+  },
+  memory_update_meta: {
+    title: '修改标签与摘要',
+    description:
+      '批量给笔记或附件加标签（addTags）、去标签（removeTags）或整体替换（setTags，不能与前两者同用），最多 100 个；summary 只能在修改单个文件时传。笔记改的是属性里的 tags / summary（正文 #标签 不动），会留版本。',
+    schema: z
+      .object({
+        paths: z.array(drivePath).min(1).max(100),
+        addTags: z.array(driveTag).max(20).optional(),
+        removeTags: z.array(driveTag).max(20).optional(),
+        setTags: z.array(driveTag).min(1).max(20).optional(),
+        summary: driveSummary.optional(),
+      })
+      .strict(),
+  },
+  memory_attach_base64: {
+    title: '上传附件（base64）',
+    description:
+      '上传 base64 内容（不含 data URI 前缀，解码后最多 10MB），适合图片、PDF 等小附件。上传后在笔记里写 ![[文件名]] 嵌入。更大的文件或视频用 memory_attach_begin。',
+    schema: z
+      .object({
+        path: drivePath,
+        base64: z.string().min(4).max(13981016),
+        contentType: z.string().max(100).optional(),
+        tags: z.array(driveTag).max(20).optional(),
+        summary: driveSummary.optional(),
+        conflict: driveConflict,
+      })
+      .strict(),
+  },
+  memory_attach_from_url: {
+    title: '从链接上传附件',
+    description:
+      '由服务端下载一个公网 http(s) 链接存为附件（最多 1GB，不能是内网地址）。适合只有链接、拿不到文件内容的 Agent。上传后在笔记里写 ![[文件名]] 嵌入。',
+    schema: z
+      .object({
+        path: drivePath,
+        url: z.string().trim().min(8).max(4000),
+        tags: z.array(driveTag).max(20).optional(),
+        summary: driveSummary.optional(),
+        conflict: driveConflict,
+      })
+      .strict(),
+  },
+  memory_attach_begin: {
+    title: '发起大附件上传',
+    description:
+      '大文件或视频（最多 1GB）的上传第一步：返回 uploadId、上传地址和可直接执行的 curl 命令。把命令里的 <本地文件路径> 换成实际文件执行上传，成功后必须调用 memory_attach_commit 登记，否则附件不会出现。会话 2 小时内有效。',
+    schema: z
+      .object({
+        path: drivePath,
+        sizeBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+        contentType: z.string().max(100).optional(),
+        tags: z.array(driveTag).max(20).optional(),
+        summary: driveSummary.optional(),
+        conflict: driveConflict,
+      })
+      .strict(),
+  },
+  memory_attach_commit: {
+    title: '登记大附件上传',
+    description:
+      '大附件上传第二步：curl 上传成功后调用，服务端核对实际大小后登记到 memory_attach_begin 时指定的路径。还没上传会返回 DRIVE_UPLOAD_NOT_RECEIVED。',
+    schema: z
+      .object({
+        uploadId: z.string().regex(/^[a-f\d]{24}$/i),
+        conflict: z.enum(['error', 'rename', 'overwrite']).optional(),
+      })
+      .strict(),
+  },
+  memory_download_url: {
+    title: '附件下载链接',
+    description:
+      '生成附件的签名下载链接（默认 15 分钟，最长 24 小时），并附 curl 命令。能执行命令的 Agent 用它把原文件下载到本地处理。笔记请用 memory_read 读。',
+    schema: z
+      .object({
+        path: drivePath,
+        expiresInSeconds: z.number().int().min(60).max(86400).default(900),
+      })
+      .strict(),
+  },
 } as const;
 
 /** @keyword-en mcp-tools, tool-permission */
 export type TenantMcpToolName = keyof typeof TENANT_MCP_TOOLS;
+
+/**
+ * @description 团队记忆工具名（`memory_` 开头，原 `drive_` 网盘工具），由 `TenantMcpDriveToolsService` 分发。
+ * @keyword-cn 团队记忆工具名, 工具分发
+ * @keyword-en memory-tool-name, tool-dispatch
+ */
+export type TenantMcpDriveToolName = Extract<
+  TenantMcpToolName,
+  `memory_${string}`
+>;
+
+/**
+ * @description 带图片内容块的工具结果：`data` 照常序列化成文本与结构化结果，`images` 追加为 MCP image 内容（网盘读图片时用）。
+ * @keyword-cn 带图片的工具结果
+ * @keyword-en rich-tool-result, image-content
+ */
+export class McpRichToolResult {
+  constructor(
+    readonly data: unknown,
+    readonly images: Array<{ data: string; mimeType: string }>,
+  ) {}
+}
 
 /**
  * @description 已下线的工具名：分镜与探店合并成一个出片流程后，旧分镜的「重新生成分镜 / 某镜配图 / 分镜出片」不再提供；老密钥权限里还留着时校验直接去掉，迁移 `20261110000000-unify-douyin-mcp-tools` 也会清掉。
@@ -503,6 +864,24 @@ export const TENANT_MCP_RETIRED_TOOLS: readonly string[] = [
   'douyin_storyboard_generate',
   'douyin_storyboard_shot_image',
   'douyin_storyboard_shot_video',
+  // 团队网盘改成团队记忆后，drive_ 工具换成 memory_ 工具
+  'drive_overview',
+  'drive_tags_list',
+  'drive_tag_create',
+  'drive_tag_update',
+  'drive_search',
+  'drive_list',
+  'drive_read',
+  'drive_download_url',
+  'drive_write_text',
+  'drive_upload_base64',
+  'drive_upload_from_url',
+  'drive_upload_begin',
+  'drive_upload_commit',
+  'drive_mkdir',
+  'drive_move',
+  'drive_delete',
+  'drive_update_meta',
 ];
 
 /**
@@ -580,6 +959,28 @@ export const TENANT_MCP_TOOL_META: Record<
     group: '抖音 · 探店',
     destructive: true,
   },
+  memory_overview: { group: '团队记忆', readOnly: true },
+  memory_tags: { group: '团队记忆', readOnly: true },
+  memory_search: { group: '团队记忆', readOnly: true },
+  memory_list: { group: '团队记忆', readOnly: true },
+  memory_read: { group: '团队记忆', readOnly: true },
+  memory_context: { group: '团队记忆', readOnly: true },
+  memory_history: { group: '团队记忆', readOnly: true },
+  memory_download_url: { group: '团队记忆', readOnly: true },
+  memory_data: { group: '团队记忆', readOnly: true },
+  memory_write: { group: '团队记忆', destructive: true },
+  memory_edit: { group: '团队记忆', destructive: true },
+  memory_append: { group: '团队记忆' },
+  memory_restore: { group: '团队记忆', destructive: true },
+  memory_move: { group: '团队记忆', destructive: true },
+  memory_delete: { group: '团队记忆', destructive: true },
+  memory_mkdir: { group: '团队记忆' },
+  memory_set_access: { group: '团队记忆', destructive: true },
+  memory_update_meta: { group: '团队记忆', destructive: true },
+  memory_attach_base64: { group: '团队记忆' },
+  memory_attach_from_url: { group: '团队记忆', openWorld: true },
+  memory_attach_begin: { group: '团队记忆' },
+  memory_attach_commit: { group: '团队记忆' },
 };
 
 /** @keyword-en article-upload, input-validation */

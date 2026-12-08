@@ -57,6 +57,7 @@ function plannerWith(input: {
   knowledge?: string;
   materials?: unknown[];
   describeDraftMaterial?: jest.Mock;
+  adopt?: jest.Mock;
   runWithMessages: jest.Mock;
 }) {
   const get = jest.fn((id: number) =>
@@ -66,8 +67,9 @@ function plannerWith(input: {
   const buildPromptSection = jest.fn().mockResolvedValue(input.knowledge ?? '');
   const loadCandidates = jest.fn().mockResolvedValue(input.materials ?? []);
   const describeDraftMaterial = input.describeDraftMaterial ?? jest.fn().mockResolvedValue('');
+  const adopt = input.adopt ?? jest.fn().mockResolvedValue(true);
   const service = new DouyinStoreVisitPlannerService(
-    { get } as never,
+    { get, adoptStoreVisitSceneTemplate: adopt } as never,
     {
       requireStore: jest.fn().mockResolvedValue(
         input.store ?? {
@@ -86,7 +88,7 @@ function plannerWith(input: {
     { loadCandidates } as never,
     { describeDraftMaterial } as never,
   );
-  return { service, list, buildPromptSection, loadCandidates, describeDraftMaterial };
+  return { service, list, buildPromptSection, loadCandidates, describeDraftMaterial, adopt };
 }
 
 /**
@@ -463,6 +465,73 @@ describe('store visit script writing', () => {
     expect(runWithMessages.mock.calls[0][0].config.system).toContain(
       '未指定人物或音色就保持未指定',
     );
+  });
+
+  it('还没定版式模板时写脚本顺带挑预设模板：从门店开始按门店品类与氛围挑，挑中的记到脚本上并带回', async () => {
+    const runWithMessages = jest
+      .fn()
+      .mockResolvedValueOnce({ content: JSON.stringify({ script: script.script, template: 'chalk-menu' }) })
+      .mockResolvedValueOnce({ content: '{"issues":[]}' });
+    const { service, adopt } = plannerWith({
+      topic: { id: 2, kind: 'child', title: '欢乐谷探店', storeVisit: { storeId: 701 } },
+      runWithMessages,
+    });
+    const result = await service.writeScript(2, {}, { userId: 'u1' });
+    expect(result).toMatchObject({ script: script.script, sceneTemplate: 'chalk-menu' });
+    expect(adopt).toHaveBeenCalledWith(2, 'chalk-menu', { userId: 'u1' });
+    const call = runWithMessages.mock.calls[0][0];
+    expect(call.config.system).toContain('按门店的品类与氛围');
+    expect(call.config.system).toContain('"template":""');
+    // 模板清单在用户消息里
+    expect(JSON.stringify(call)).toContain('chalk-menu｜黑板菜单');
+  });
+
+  it('已经定了版式模板或排过版时不再挑；模型给清单外的模板、或没记上（别处先定了）时不带回', async () => {
+    const write = async (topic: Record<string, unknown>, template: string, adopt?: jest.Mock) => {
+      const runWithMessages = jest
+        .fn()
+        .mockResolvedValueOnce({ content: JSON.stringify({ script: script.script, template }) })
+        .mockResolvedValueOnce({ content: '{"issues":[]}' });
+      const planner = plannerWith({
+        topic: { id: 2, kind: 'child', title: '欢乐谷探店', ...topic },
+        runWithMessages,
+        ...(adopt ? { adopt } : {}),
+      });
+      const result = await planner.service.writeScript(2, {}, { userId: 'u1' });
+      return { result, adopt: planner.adopt, call: runWithMessages.mock.calls[0][0] };
+    };
+
+    const decided = await write({ storeVisit: { storeId: 701, sceneTemplate: 'night-neon' } }, 'chalk-menu');
+    expect(decided.result).not.toHaveProperty('sceneTemplate');
+    expect(decided.adopt).not.toHaveBeenCalled();
+    expect(decided.call.config.system).not.toContain('"template"');
+    expect(JSON.stringify(decided.call)).not.toContain('黑板菜单');
+
+    const laidOut = await write({ storeVisit: { storeId: 701 }, videoScenes: { style: 'white', segments: [] } }, 'chalk-menu');
+    expect(laidOut.result).not.toHaveProperty('sceneTemplate');
+    expect(laidOut.adopt).not.toHaveBeenCalled();
+
+    const unknown = await write({ storeVisit: { storeId: 701 } }, 'made-up-template');
+    expect(unknown.result).not.toHaveProperty('sceneTemplate');
+    expect(unknown.adopt).not.toHaveBeenCalled();
+
+    const raced = await write({ storeVisit: { storeId: 701 } }, 'chalk-menu', jest.fn().mockResolvedValue(false));
+    expect(raced.adopt).toHaveBeenCalledWith(2, 'chalk-menu', { userId: 'u1' });
+    expect(raced.result).not.toHaveProperty('sceneTemplate');
+  });
+
+  it('从脚本开始写脚本时按脚本题材与气质挑模板', async () => {
+    const runWithMessages = jest
+      .fn()
+      .mockResolvedValueOnce({ content: JSON.stringify({ script: script.script, template: 'summer-soda' }) })
+      .mockResolvedValueOnce({ content: '{"issues":[]}' });
+    const { service } = plannerWith({
+      topic: { id: 2, kind: 'child', title: '夏天喝什么', storeVisit: { start: 'script' } },
+      runWithMessages,
+    });
+    const result = await service.writeScript(2, {}, { userId: 'u1' });
+    expect(result).toMatchObject({ sceneTemplate: 'summer-soda' });
+    expect(runWithMessages.mock.calls[0][0].config.system).toContain('按这条脚本的题材与气质');
   });
 
   it('新设定的脚本微调未完成时拒绝生成台词，不调用模型', async () => {

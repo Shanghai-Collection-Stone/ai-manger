@@ -11,6 +11,7 @@ import { DouyinGenerationJobService } from './douyin-generation-job.service.js';
 function setup(
   productionMode?: 'storyboard' | 'store-visit',
   productionStart?: 'script',
+  behavior?: { record: jest.Mock },
 ) {
   const job = {
     id: 'job-1',
@@ -58,6 +59,7 @@ function setup(
     queue as never,
     { getDouyinGenerationConcurrencyLimits: jest.fn() } as never,
     {} as never,
+    behavior as never,
   );
   const start = jest
     .spyOn(service, 'start')
@@ -105,6 +107,16 @@ describe('DouyinGenerationJobService.confirmDrafts', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it('写脚本时 AI 给候选挑的预设版式模板跟着入库', async () => {
+    const { service, repository, job } = setup('store-visit', 'script');
+    job.result.drafts[0] = { ...job.result.drafts[0], sceneTemplate: 'cream-journal' } as never;
+    await service.confirmDrafts('job-1', [{ key: 'd1' }], scope as never);
+    expect(repository.createChildren.mock.calls[0][1][0]).toMatchObject({
+      start: 'script',
+      sceneTemplate: 'cream-journal',
+    });
+  });
+
   it('分镜批次照旧逐条启动分镜任务', async () => {
     const { service, repository, start } = setup();
     const result = await service.confirmDrafts(
@@ -147,5 +159,66 @@ describe('DouyinGenerationJobService.confirmDrafts', () => {
       voiceId: '',
       scriptStyle: '',
     });
+  });
+});
+
+describe('DouyinGenerationJobService 行为埋点', () => {
+  const scope = { tenantId: 't1', userId: 'u1' };
+
+  it('确认候选：入库带来源任务与候选键，记下挑了哪条、改没改、放弃了哪些', async () => {
+    const behavior = { record: jest.fn() };
+    const { service, repository, job } = setup(
+      'store-visit',
+      'script',
+      behavior,
+    );
+    job.result.drafts.push({
+      key: 'd2',
+      title: '城市夜跑路线',
+      script: '主题：夜跑。',
+    });
+    await service.confirmDrafts(
+      'job-1',
+      [{ key: 'd1', script: '主题：亲子周末，改成口语。' }],
+      scope,
+    );
+    expect(repository.createChildren.mock.calls[0][1][0]).toMatchObject({
+      source: { jobId: 'job-1', draftKey: 'd1' },
+    });
+    expect(behavior.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: scope,
+        type: 'douyin.script.confirm',
+        channel: 'web',
+        subject: 'douyin-job:job-1',
+        data: expect.objectContaining({
+          motherId: 7,
+          picked: [
+            expect.objectContaining({
+              key: 'd1',
+              titleEdited: false,
+              scriptEdited: true,
+              script: '主题：亲子周末，改成口语。',
+            }),
+          ],
+          rejected: [{ key: 'd2', title: '城市夜跑路线' }],
+        }),
+      }),
+    );
+  });
+
+  it('放弃候选：整批记为放弃，AI 调用时渠道是 mcp', async () => {
+    const behavior = { record: jest.fn() };
+    const { service } = setup(undefined, undefined, behavior);
+    await service.discardDrafts('job-1', scope, 'mcp');
+    expect(behavior.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'douyin.script.discard',
+        channel: 'mcp',
+        data: expect.objectContaining({
+          rejected: [{ key: 'd1', title: '欢乐谷周末遛娃' }],
+        }),
+      }),
+    );
   });
 });

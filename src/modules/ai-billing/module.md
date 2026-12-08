@@ -12,12 +12,12 @@ Mongo 集合: `ai_service_credit_configs`、`ai_service_usage_records`、`ai_cre
 ## 文件清单 (File List)
 
 - `ai-billing.module.ts` — NestJS 模块入口，导出计费服务与钱包服务。
-- `entities/ai-usage-record.entity.ts` — 计费上下文、Provider 计费快照与用量流水实体（含免费调用标记 `free`）。
+- `entities/ai-usage-record.entity.ts` — 计费上下文、Provider 计费快照与用量流水实体（含免费调用标记 `free`、服务级已扣费只记录标记 `serviceBilled`、生图明细 `imageDetail`）。
 - `entities/ai-service-credit.entity.ts` — 固定服务目录、点数配置、管理视图与服务扣费流水实体（流水含 `refunded` 状态与退款时间、原因）。
 - `entities/ai-credit-transaction.entity.ts` — 追加式 Credit 余额流水类型与变动前后余额实体，含所在钱包 `wallet` 与成员 / 账号 ID。
 - `entities/ai-credit-wallet.entity.ts` — 钱包种类、租户额度模式、成员 / 个人钱包文档、付款钱包与扣费分摊类型。
 - `services/ai-billing.service.ts` — 服务固定扣费与失败退款、Provider 重复扣费抑制、Token 计量、余额原子更新与充值/消费/退款流水。
-- `services/ai-billing.service.spec.ts` — 服务退款的幂等、余额加回、流水追加与失败还原单测。
+- `services/ai-billing.service.spec.ts` — 服务退款的幂等、余额加回、流水追加与失败还原单测；服务级链路里生图只记录不扣费、记录失败不抛错、普通生图写入真实用量与明细仍按固定 Token 扣费。
 - `services/ai-credit-wallet.service.ts` — 三层钱包：付款顺序解析、跨钱包原子扣减 / 尾款扣光、原路退款、划拨、新成员赠送、旧余额迁移、个人充值与余额 / 流水查询。
 - `services/ai-credit-wallet.service.spec.ts` — 付款顺序、跨钱包扣费与补偿、原路退款、新成员赠送单测。
 
@@ -44,6 +44,7 @@ Mongo 集合: `ai_service_credit_configs`、`ai_service_usage_records`、`ai_cre
 - `createFakeDb()` — 构造按集合名返回 jest mock 的假 Db | keywords: 假数据库, 集合模拟, fake-db, collection-mock
 - `chargedRecord(overrides?)` — 生成已扣 1 Credit 的服务流水样本 | keywords: 服务流水样本, 退款前文档, service-record-fixture, pre-refund-document
 - `buildService(db)` — 用假 Db 组装计费服务与钱包服务 | keywords: 组装计费服务, 钱包依赖, build-billing-service, wallet-dependency
+- `setup(tenantCredit?)` — 组装带有限额度租户的计费服务并返回用量集合 mock，供生图用量记录用例使用 | keywords: 生图计费测试装配, 有限额度租户, image-billing-fixture, finite-tenant
 
 ### services/ai-credit-wallet.service.spec.ts
 
@@ -105,14 +106,14 @@ Mongo 集合: `ai_service_credit_configs`、`ai_service_usage_records`、`ai_cre
 - `consumeTextChunk(callId,token)` — 消费流式文本并追加预扣，免费提供商与无限额度租户直接返回 | keywords: 消费流式文本, 余额耗尽, consume-stream-text, balance-exhausted
 - `completeTextCall(callId,output)` — 完成真实 Token 结算 | keywords: 文本调用完成, Token结算, text-call-complete, token-settlement
 - `failTextCall(callId,error)` — 结算失败文本调用 | keywords: 文本调用失败, 额度耗尽状态, text-call-failure, credit-exhausted-status
-- `beginImageCall(input)` — 生图调用前执行固定 Token 预扣 | keywords: 生图预扣, 固定Token计费, image-precharge, fixed-token-billing
-- `completeImageCall(callId,usage?)` — 完成生图用量流水 | keywords: 生图完成, 生图用量, image-complete, image-usage
+- `beginImageCall(input)` — 生图调用前执行固定 Token 预扣；服务级已扣费链路里不预扣，只记一条 `serviceBilled: true` 流水，记录失败只告警不影响出图 | keywords: 服务级只记录, service-billed-record, 生图预扣, 固定Token计费, image-precharge, fixed-token-billing
+- `completeImageCall(callId,usage?,imageDetail?)` — 完成生图用量流水，写入供应商真实 Token 与生图明细（质量、尺寸、分项 Token）；配了固定 Token 时扣费不随真实用量变化 | keywords: 生图明细, image-usage-detail, 生图完成, 生图用量, image-complete, image-usage
 - `failImageCall(callId,error)` — 记录失败生图费用 | keywords: 生图失败计费, 生图错误流水, image-failure-charge, image-error-ledger
 - `listUsage(input)` — 按租户与时间分页查询用量 | keywords: 用量流水查询, 租户过滤, usage-ledger-query, tenant-filter
-- `createCallState(input)` — 建立调用状态并对付费提供商首次原子预扣；provider 缺 tokensPerCredit 视为免费服务，不校验额度只记流水 | keywords: 创建调用状态, 首次原子预扣, create-call-state, initial-atomic-reserve
+- `createCallState(input)` — 建立调用状态并对付费提供商首次原子预扣；provider 缺 tokensPerCredit 视为免费服务，不校验额度只记流水；`recordOnly` 时不预扣并标记 `serviceBilled` | keywords: 创建调用状态, 首次原子预扣, create-call-state, initial-atomic-reserve
 - `reserveMore(state,tokens)` — 为活跃调用沿付款顺序追加预扣，完整块不足时取走各钱包尾款 | keywords: 追加预扣, 活跃调用, additional-reserve, active-call
 - `mergeAllocations(current,next)` — 合并两次扣费分摊，保持钱包首次出现顺序 | keywords: 合并扣费分摊, 钱包顺序, merge-allocations, wallet-order
-- `finishCall(callId,status,usage?,errorCode?)` — 结算调用，补扣走付款顺序，多余预占按分摊原路退回 | keywords: 完成调用结算, Credit退款, finish-call-settlement, credit-refund
+- `finishCall(callId,status,usage?,errorCode?,imageDetail?)` — 结算调用，补扣走付款顺序，多余预占按分摊原路退回；只记录的流水写库失败只告警 | keywords: 完成调用结算, Credit退款, finish-call-settlement, credit-refund
 - `extractUsage(output)` — 提取多厂商 Token 用量 | keywords: Token用量解析, 多厂商兼容, token-usage-parser, multi-provider-compat
 - `normalizeUsageCandidate(value)` — 归一用量字段别名 | keywords: Token字段归一, 用量元数据, token-field-normalize, usage-metadata
 - `firstNumber(record,keys)` — 读取首个合法数字字段 | keywords: 数字字段读取, Token别名, numeric-field-read, token-alias
@@ -166,7 +167,7 @@ Mongo 集合: `ai_service_credit_configs`、`ai_service_usage_records`、`ai_cre
 
 ## 模块功能描述 (Module Feature Description)
 
-`text-generation`（生文服务）与 `video-generation`（生视频服务）固定登记在 `AI_CREDIT_SERVICE_CATALOG`，默认均为 1 Credit；后台只允许按既有编码覆盖点数。有限租户在服务启动前完成一次原子扣费并写入 `ai_service_usage_records` 和统一 `ai_credit_transactions` 流水；Provider 预扣、尾款与退款也追加余额流水。流水保存有符号变动值、变动前后余额、原因、操作方、外部单号与服务信息，禁止修改或删除。服务工作流通过异步上下文关闭内部 LLM、生图 Provider 的重复扣费；尚未接入服务目录的旧调用仍使用原 Provider Token 预扣与结算链路。
+`text-generation`（生文服务）与 `video-generation`（生视频服务）固定登记在 `AI_CREDIT_SERVICE_CATALOG`，默认均为 1 Credit；后台只允许按既有编码覆盖点数。有限租户在服务启动前完成一次原子扣费并写入 `ai_service_usage_records` 和统一 `ai_credit_transactions` 流水；Provider 预扣、尾款与退款也追加余额流水。流水保存有符号变动值、变动前后余额、原因、操作方、外部单号与服务信息，禁止修改或删除。服务工作流通过异步上下文关闭内部 LLM、生图 Provider 的重复扣费；其中生图仍写一条 `serviceBilled: true`、`chargedUnits: 0` 的用量流水，便于和供应商账单对账（LLM 调用暂不记）；尚未接入服务目录的旧调用仍使用原 Provider Token 预扣与结算链路。
 
 **失败退点**: `refundService` 按 `operationId` 退回服务扣费。先把服务流水从 `succeeded` 原子翻成 `refunded` 抢占退款权，并发或重复调用只有一方能抢到；再给租户加回余额并追加一条 `refund` 余额流水（`referenceId` 为 operationId）。余额加回失败时把流水还原成 `succeeded` 以便重退；余额已加回但余额流水写失败时不还原，只记错误日志供对账，避免重复退款。没扣成功（`credit_exhausted`）或已退过的流水不会命中。当前只有小红书单篇文章生成接入。
 

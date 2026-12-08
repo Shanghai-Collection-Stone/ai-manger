@@ -232,6 +232,13 @@ export const OPENSOURCE_VIDEO_ERROR_RULES: ReadonlyArray<{
     message: '分镜画面超过 20MB，请换一张小一点的图片后重试。',
   },
   {
+    // 网络层面没连上（fetch failed、超时）：画面本身没问题，直接重试就行
+    pattern:
+      /OPENSOURCE_VIDEO_(?:IMAGE|AUDIO)_UNREADABLE:(?:fetch failed|.*(?:timeout|timed out|aborted|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN))/i,
+    message:
+      '下载这一段的画面或声音时网络临时没连上（画面本身没问题），点「重新生成这段」重试即可。',
+  },
+  {
     pattern: /OPENSOURCE_VIDEO_IMAGE_UNREADABLE/,
     message: '读不到分镜画面，请重新选择或生成这一镜的画面后重试。',
   },

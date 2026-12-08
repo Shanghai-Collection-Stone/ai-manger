@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
@@ -20,6 +21,9 @@ import type {
   DouyinTopicEntity,
 } from '../entities/douyin-workbench.entity.js';
 import { AdminService } from '../../admin/services/admin.service.js';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
+import { clipBehaviorText } from '../../behavior/behavior.constants.js';
+import type { BehaviorChannel } from '../../behavior/entities/behavior-event.entity.js';
 import { GenerationQueueService } from '../../generation-queue/services/generation-queue.service.js';
 import { DouyinChildTopicGenerationService } from './douyin-child-topic-generation.service.js';
 import { DouyinStoryboardGenerationService } from './douyin-storyboard-generation.service.js';
@@ -90,6 +94,7 @@ export class DouyinGenerationJobService {
     private readonly queue: GenerationQueueService,
     adminService: AdminService,
     private readonly director: DouyinVideoDirectorService,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.jobs = db.collection<DouyinGenerationJobEntity>(
       'douyin_generation_jobs',
@@ -302,6 +307,29 @@ export class DouyinGenerationJobService {
           },
         },
       );
+      if (job.kind === 'children' && result.drafts?.length) {
+        // 候选脚本原稿：挑了哪条、改了什么、放弃了哪些，都拿它对照
+        void this.behavior?.record({
+          actor: scope,
+          type: 'douyin.script.drafts',
+          subject: `douyin-job:${job.id}`,
+          data: {
+            jobId: job.id,
+            motherId: job.topicId,
+            prompt: job.prompt,
+            personaId: job.personaId,
+            scriptStyle: job.scriptStyle,
+            productionMode: job.productionMode ?? 'storyboard',
+            start: job.start,
+            drafts: result.drafts.map((draft) => ({
+              key: draft.key,
+              title: draft.title,
+              script: clipBehaviorText(draft.script, 4000),
+              sceneTemplate: draft.sceneTemplate,
+            })),
+          },
+        });
+      }
     } catch (error) {
       const code = (error instanceof Error ? error.message : String(error))
         .trim()
@@ -333,6 +361,7 @@ export class DouyinGenerationJobService {
   /**
    * @description 保存用户从某次子选题任务里挑中的候选脚本（可改标题 / 正文，带各自配图偏向），
    *   标记这批候选已处理；制作方式沿用这批任务（分镜 / 探店），只为分镜脚本启动后台分镜任务，探店脚本由探店工作区继续。
+   *   写脚本时 AI 给候选挑的预设版式模板（`sceneTemplate`）跟着存到新脚本上。
    * @keyword-cn 保存挑选脚本, 启动分镜任务
    * @keyword-en confirm-script-drafts, start-storyboard-jobs
    * @param jobId 子选题生成任务 ID。
@@ -356,6 +385,7 @@ export class DouyinGenerationJobService {
       referenceImages?: Array<Partial<DouyinMediaReference>>;
     }>,
     scope: DouyinScope,
+    channel: BehaviorChannel = 'web',
   ): Promise<{
     topics: Array<Omit<DouyinTopicEntity, '_id'>>;
     jobs: DouyinGenerationJobView[];
@@ -379,6 +409,8 @@ export class DouyinGenerationJobService {
         referenceImages: item.referenceImages,
         productionMode: job.productionMode,
         start: job.start,
+        sceneTemplate: draft.sceneTemplate,
+        source: { jobId: job.id, draftKey: draft.key },
       };
     });
     // 先占住这批候选，防止连点重复入库
@@ -406,6 +438,7 @@ export class DouyinGenerationJobService {
       { id: job.id },
       { $set: { 'result.createdTopicIds': topics.map((topic) => topic.id) } },
     );
+    this.recordDraftChoice(job, scope, channel, picked, topics);
     const started: DouyinGenerationJobView[] = [];
     for (const topic of topics) {
       if (topic.productionMode === 'store-visit') continue;
@@ -422,12 +455,84 @@ export class DouyinGenerationJobService {
    * @param scope 当前租户用户作用域。
    * @throws {NotFoundException} DOUYIN_SCRIPT_DRAFTS_NOT_FOUND。
    */
-  async discardDrafts(jobId: string, scope: DouyinScope): Promise<void> {
+  async discardDrafts(
+    jobId: string,
+    scope: DouyinScope,
+    channel: BehaviorChannel = 'web',
+  ): Promise<void> {
     const job = await this.requirePendingDrafts(jobId, scope);
     await this.jobs.updateOne(
       { id: job.id },
       { $set: { 'result.draftsSettledAt': new Date(), updatedAt: new Date() } },
     );
+    void this.behavior?.record({
+      actor: scope,
+      type: 'douyin.script.discard',
+      channel,
+      subject: `douyin-job:${job.id}`,
+      data: {
+        jobId: job.id,
+        motherId: job.topicId,
+        rejected: (job.result?.drafts ?? []).map((draft) => ({
+          key: draft.key,
+          title: draft.title,
+        })),
+      },
+    });
+  }
+
+  /**
+   * @description 记下这批候选挑了哪几条、标题与正文有没有改过（改后的全文另存，原稿在 douyin.script.drafts 里），没挑的列为放弃。
+   * @keyword-cn 记录脚本挑选
+   * @keyword-en record-draft-choice
+   */
+  private recordDraftChoice(
+    job: DouyinGenerationJobEntity,
+    scope: DouyinScope,
+    channel: BehaviorChannel,
+    picked: Array<{
+      title: string;
+      script: string;
+      source: { jobId: string; draftKey: string };
+    }>,
+    topics: Array<Omit<DouyinTopicEntity, '_id'>>,
+  ): void {
+    if (!this.behavior) return;
+    const drafts = new Map(
+      (job.result?.drafts ?? []).map((draft) => [draft.key, draft]),
+    );
+    const topicByKey = new Map(
+      topics.map((topic) => [topic.sourceDraftKey, topic.id]),
+    );
+    const pickedKeys = new Set(picked.map((item) => item.source.draftKey));
+    void this.behavior.record({
+      actor: scope,
+      type: 'douyin.script.confirm',
+      channel,
+      subject: `douyin-job:${job.id}`,
+      data: {
+        jobId: job.id,
+        motherId: job.topicId,
+        picked: picked.map((item) => {
+          const draft = drafts.get(item.source.draftKey);
+          const titleEdited = draft ? item.title !== draft.title : false;
+          const scriptEdited = draft ? item.script !== draft.script : false;
+          return {
+            key: item.source.draftKey,
+            topicId: topicByKey.get(item.source.draftKey),
+            title: item.title,
+            titleEdited,
+            scriptEdited,
+            ...(scriptEdited
+              ? { script: clipBehaviorText(item.script, 4000) }
+              : {}),
+          };
+        }),
+        rejected: [...drafts.values()]
+          .filter((draft) => !pickedKeys.has(draft.key))
+          .map((draft) => ({ key: draft.key, title: draft.title })),
+      },
+    });
   }
 
   /**

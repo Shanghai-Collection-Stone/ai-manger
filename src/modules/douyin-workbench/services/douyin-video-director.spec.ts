@@ -4,6 +4,7 @@ import {
   describeDirectionEn,
   describeDirectionZh,
   directionFingerprint,
+  directorNarrative,
   freshShotDirection,
   keepCameraInFrame,
   listDirectorFrames,
@@ -57,12 +58,13 @@ function verifySegmentPlans(): void {
     clips: [],
     transitions: [{ type: 'fade', duration: 0.6 }],
   });
+  // 顺序或素材变了，规划过期：不再整条硬切，按素材分组补转场（两段同组，叠化）
   expect(buildPlannedEdit(topic, [...clips].reverse()).transitions).toEqual([
-    { type: 'cut', duration: 0 },
+    { type: 'fade', duration: 0.4 },
   ]);
   topic.storyboard[1].media!.id = 99;
   expect(buildPlannedEdit(topic, clips).transitions).toEqual([
-    { type: 'cut', duration: 0 },
+    { type: 'fade', duration: 0.4 },
   ]);
   topic.storyboard[1].narration = '改写台词';
   expect(directionFingerprint(listDirectorFrames(topic))).not.toBe(
@@ -183,7 +185,9 @@ describe('douyin video director helpers', () => {
       title: '派对',
       frames: listDirectorFrames(storyboardTopic()),
     });
-    expect(brief).toContain('第 2 张 = 第 2 段（分镜，约 5 秒）｜画面：气球墙');
+    expect(brief).toContain(
+      '第 2 张 = 第 2 段（第 1 组，分镜，约 5 秒）｜画面：气球墙',
+    );
     expect(
       buildDirectorBrief({ mode: 'storyboard', title: '派对', frames: [] }),
     ).toContain('没有附图');
@@ -339,7 +343,7 @@ describe('douyin video director helpers', () => {
     expect(storyboard.shots.s2.camera).toBe('slow pan left');
   });
 
-  it('从脚本开始的脚本不把运镜收进原图', () => {
+  it('从脚本开始的探店段同样把运镜收进原图（画面多为门店图库实拍，平移会补出图外空间）', () => {
     const topic = {
       id: 9,
       kind: 'child',
@@ -358,9 +362,6 @@ describe('douyin video director helpers', () => {
     const raw = JSON.stringify({
       shots: [{ no: 1, camera: 'slow pan right', cameraZh: '缓慢右移' }],
     });
-    expect(parseDirectorPlan(raw, frames, false).shots.g1.camera).toBe(
-      'slow pan right',
-    );
     expect(parseDirectorPlan(raw, frames).shots.g1.camera).toBe(
       'slow push-in toward the main subject',
     );
@@ -378,10 +379,23 @@ describe('douyin video director helpers', () => {
       },
       updatedAt: new Date(),
     };
-    expect(freshShotDirection(topic, 'g1')?.camera).toBe('slow pan right');
+    expect(freshShotDirection(topic, 'g1')?.camera).toBe(
+      'slow push-in toward the main subject',
+    );
     expect(
       buildDirectorBrief({ mode: 'storyboard', title: '生日会', frames }),
-    ).toContain('（空镜，');
+    ).toContain('，空镜，');
+    expect(
+      buildDirectorBrief({
+        mode: 'storyboard',
+        title: '生日会',
+        frames,
+        inFrame: true,
+      }),
+    ).toContain('不穿过门洞或布帘');
+    expect(
+      buildDirectorBrief({ mode: 'storyboard', title: '生日会', frames }),
+    ).not.toContain('定稿画面');
   });
 
   it('only uses a direction designed for the current frame', () => {
@@ -526,5 +540,56 @@ describe('douyin video edit helpers', () => {
     expect(brief).toContain('台词（12 字，正常语速约 2.7 秒）');
     expect(brief).toContain('接着上一段的尾帧拍');
     expect(brief).toContain('0.1s、3.0s 的抽帧');
+  });
+});
+
+describe('探店导演的叙事风格', () => {
+  it('脚本是电影叙事或 Vlog 日记时，导演消息写明叙事风格和优先的版式风格；其余风格不写', () => {
+    expect(directorNarrative('vlog')).toEqual({
+      label: 'Vlog 日记',
+      sceneStyles: ['vlog', 'scrapbook', 'pop'],
+    });
+    expect(directorNarrative('story')?.sceneStyles).toEqual(['cinema', 'vlog']);
+    expect(directorNarrative('warm')).toBeUndefined();
+    expect(directorNarrative(undefined)).toBeUndefined();
+    expect(
+      buildDirectorBrief({
+        mode: 'store-visit',
+        title: '集合石',
+        frames: [],
+        scenes: true,
+        narrative: directorNarrative('vlog'),
+      }),
+    ).toContain(
+      '叙事风格：Vlog 日记（版式风格优先从 vlog / scrapbook / pop 里选）',
+    );
+    expect(
+      buildDirectorBrief({
+        mode: 'store-visit',
+        title: '集合石',
+        frames: [],
+        scenes: true,
+      }),
+    ).not.toContain('叙事风格');
+  });
+
+  it('已定预设版式模板时，导演消息写明模板名、气质与标题口吻，不再建议挑版式风格', () => {
+    const brief = buildDirectorBrief({
+      mode: 'storyboard',
+      title: '周末去哪儿',
+      frames: [],
+      scenes: true,
+      narrative: directorNarrative('vlog'),
+      template: {
+        name: '奶油手帐',
+        description: '米白方格纸上贴一张白边相片',
+        scriptHint: '标题像手帐日记',
+      },
+    });
+    expect(brief).toContain('叙事风格：Vlog 日记');
+    expect(brief).not.toContain('版式风格优先从');
+    expect(brief).toContain(
+      '版式模板：已定「奶油手帐」（米白方格纸上贴一张白边相片）。整条按这套模板排版，style 不用选（写了也不用）；各段的 title / caption / en 按它的气质写：标题像手帐日记。',
+    );
   });
 });

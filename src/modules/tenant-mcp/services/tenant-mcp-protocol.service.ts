@@ -12,6 +12,7 @@ import { z, ZodError } from 'zod';
 import type { TenantMcpRequest } from '../controller/tenant-mcp-auth.guard.js';
 import type { TenantMcpPrincipal } from '../entities/tenant-mcp.entity.js';
 import {
+  McpRichToolResult,
   TENANT_MCP_TOOL_META,
   TENANT_MCP_TOOLS,
   type TenantMcpToolName,
@@ -35,7 +36,7 @@ export class TenantMcpProtocolService {
       {
         capabilities: { tools: {} },
         instructions:
-          '使用 tools/list 获取当前密钥已授权工具的 description 和 inputSchema，再通过 tools/call 调用。工具列表为空时需要管理员为此密钥分配工具权限。文章发布表示存入文章库；异步采集使用返回的 taskId 查询结果。抖音工作台工具（douyin_ 开头）：先用 douyin_workspace 找脚本，按 douyin_topic_get 返回的 nextStep 一步步做；出片与拼接是异步的，用 douyin_topic_get 轮询；同点位续段、统一音色与拼接成片要密钥创建人的账号在桌面端打开「视频制作」页才会完成；标注会产生费用的工具会扣租户 Credit。',
+          '使用 tools/list 获取当前密钥已授权工具的 description 和 inputSchema，再通过 tools/call 调用。工具列表为空时需要管理员为此密钥分配工具权限。文章发布表示存入文章库；异步采集使用返回的 taskId 查询结果。抖音工作台工具（douyin_ 开头）：先用 douyin_workspace 找脚本，按 douyin_topic_get 返回的 nextStep 一步步做；出片与拼接是异步的，用 douyin_topic_get 轮询；同点位续段、统一音色与拼接成片要密钥创建人的账号在桌面端打开「视频制作」页才会完成；标注会产生费用的工具会扣租户 Credit。团队记忆工具（memory_ 开头，像 Obsidian 一样的 markdown 笔记库）：身份就是生成这条链接（密钥）的成员，先调 memory_overview 弄清自己是谁、个人目录在哪、哪些目录可写；找资料先 memory_search（关键字会搜正文，可按标签 / 笔记类型筛），再 memory_read 读全文（结果带出链 outgoing 和反链 backlinks），需要相关笔记时用 memory_context 顺着双链展开，不要一上来遍历目录；笔记就是 .md 文件，正文里用 [[笔记名]] 链接其他笔记、![[附件名]] 嵌入图片视频等附件、![[data:类型/id]] 引用业务数据（用 memory_data 读最新数据，比如抖音脚本的成片与播放点赞），用 frontmatter（--- 包起来的 YAML，tags / aliases / summary / type）或正文 #标签 打标签，标签不存在会自动建；改已有笔记优先用 memory_edit（查找替换）或 memory_append（追加到末尾或某个标题下），整篇重写用 memory_write 并带上读到的 baseVersion，避免覆盖别人刚改的内容；附件先 memory_attach_* 上传（大文件用 memory_attach_begin 拿上传命令，传完必须 memory_attach_commit），再在笔记里 ![[文件名]] 引用；个人目录以外都是团队区域，全员可写；别人的个人目录默认只读，主人设为团队的目录可写；改错了用 memory_history 看历史、memory_restore 恢复；成员出成片、存文章后系统会在其个人目录「作品」下自动建作品笔记（type: work），并由 AI 自动归到团队区域 /分类/ 下的分类笔记（type: category，有说明、规律、表现和作品列表），复盘、找同类爆款先看这些分类笔记；这两类笔记由「AI 整理」维护，人和 AI 只往「## 我的笔记」「## 补充」一节写，别的部分会被下次整理覆盖；每位成员个人目录「偏好」下有 AI 按本人记录总结的偏好笔记（type: preference，文章生成、脚本选择、编辑习惯），平台生成选题、文章和脚本时会参考，替成员写东西前先读，补充或纠正偏好只往「## 我的补充」一节写。',
       },
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -88,9 +89,19 @@ export class TenantMcpProtocolService {
           request.params.name,
           request.params.arguments ?? {},
         );
-        const serialized = JSON.stringify(result);
+        // 网盘读图片时额外附上图片内容块，模型可以直接看图；结构化结果里不放 base64
+        const images = result instanceof McpRichToolResult ? result.images : [];
+        const data = result instanceof McpRichToolResult ? result.data : result;
+        const serialized = JSON.stringify(data);
         return {
-          content: [{ type: 'text' as const, text: serialized }],
+          content: [
+            { type: 'text' as const, text: serialized },
+            ...images.map((image) => ({
+              type: 'image' as const,
+              data: image.data,
+              mimeType: image.mimeType,
+            })),
+          ],
           structuredContent: JSON.parse(serialized) as Record<string, unknown>,
         };
       } catch (error) {
@@ -120,7 +131,7 @@ export class TenantMcpProtocolService {
     }
     const server = this.createServer(
       req.mcpPrincipal,
-      req.headers.authorization || '',
+      req.mcpAuthorization || req.headers.authorization || '',
     );
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

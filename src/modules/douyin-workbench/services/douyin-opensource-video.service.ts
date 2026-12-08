@@ -305,13 +305,19 @@ async function fetchOpensourceVideoMedia(
   url: string,
   kind: 'IMAGE' | 'AUDIO',
 ): Promise<{ buffer: Buffer; contentType: string }> {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(60 * 1000),
-  }).catch((error: unknown) => {
-    throw new Error(
-      `OPENSOURCE_VIDEO_${kind}_UNREADABLE:${error instanceof Error ? error.message : String(error)}`,
-    );
-  });
+  // 网络层面连不上（fetch failed、超时）时再试两次，CDN 偶尔抖一下不让整段提交失败；HTTP 报错不重试
+  let response: Response | undefined;
+  for (let attempt = 1; !response; attempt += 1) {
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(60 * 1000) });
+    } catch (error: unknown) {
+      if (attempt >= 3)
+        throw new Error(
+          `OPENSOURCE_VIDEO_${kind}_UNREADABLE:${error instanceof Error ? error.message : String(error)}`,
+        );
+      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    }
+  }
   if (!response.ok)
     throw new Error(`OPENSOURCE_VIDEO_${kind}_UNREADABLE:${response.status}`);
   if (

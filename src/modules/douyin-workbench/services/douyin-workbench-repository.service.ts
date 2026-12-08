@@ -2,9 +2,14 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
+import { clipBehaviorText } from '../../behavior/behavior.constants.js';
+import type { BehaviorChannel } from '../../behavior/entities/behavior-event.entity.js';
 import {
   COSYVOICE_PRESET_MODEL,
   COSYVOICE_PRESET_VOICES,
@@ -12,6 +17,7 @@ import {
 import { Collection, Db, Filter, ObjectId } from 'mongodb';
 import { normalizeKnowledgeIds } from '../../knowledge/services/knowledge-ids.js';
 import { DouyinPersonaRepositoryService } from '../../douyin-persona/services/douyin-persona-repository.service.js';
+import type { DouyinBackgroundMusicSetting } from '../../douyin-music/entities/douyin-music.entity.js';
 import { normalizeBackgroundMusic } from '../../douyin-music/services/douyin-music-rules.js';
 import {
   isStoreVisitLocalSegment,
@@ -23,6 +29,10 @@ import {
   DOUYIN_STORE_VISIT_MOTIONS,
   DOUYIN_STORE_VISIT_STARTS,
   DOUYIN_STORE_VISIT_TEMPLATES,
+  type DouyinDramaCastMember,
+  type DouyinDramaChapter,
+  type DouyinDramaGraph,
+  type DouyinDramaProject,
   type DouyinFaceMaskStyle,
   type DouyinMediaReference,
   type DouyinPublishCopy,
@@ -40,9 +50,11 @@ import {
   type DouyinStoreVisitTemplate,
   type DouyinStoreVisitVoiceAnchor,
   type DouyinStoreVisitVoiceSample,
+  type DouyinFxClip,
   type DouyinTopicEntity,
   type DouyinVideoAudioSetting,
   type DouyinVideoDirection,
+  type DouyinVideoScenes,
   type DouyinVideoTemplate,
   type DouyinWorkspaceGroup,
 } from '../entities/douyin-workbench.entity.js';
@@ -381,6 +393,24 @@ export function normalizeStoreVisitSegments(
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, DOUYIN_STORE_VISIT_SEGMENT_LIMITS.delivery);
+    // 导演模式：说话人与同框角色是角色 ID，保留原声只对直接用的实拍片段有效
+    const speaker = String(item?.speaker ?? '').trim();
+    const cast = [
+      ...new Set(
+        (Array.isArray(item?.cast) ? item.cast : [])
+          .map((castId) => String(castId ?? '').trim())
+          .filter((castId) => /^[A-Za-z0-9_-]{1,40}$/.test(castId)),
+      ),
+    ].slice(0, 3);
+    const keepAudio =
+      video &&
+      item?.keepAudio === true &&
+      item.materialMode === 'direct' &&
+      item.shot !== 'presenter';
+    const clipSeconds = Math.min(
+      30,
+      Math.round(Math.max(0, Number(item?.clipSeconds) || 0) * 10) / 10,
+    );
     list.push({
       id,
       lines,
@@ -424,6 +454,11 @@ export function normalizeStoreVisitSegments(
               item.visualSource === 'local' ? 'original' : item.visualSource,
           }
         : {}),
+      ...(/^[A-Za-z0-9_-]{1,40}$/.test(speaker) ? { speaker } : {}),
+      ...(!video && cast.length ? { cast } : {}),
+      ...(keepAudio
+        ? { keepAudio: true, ...(clipSeconds > 0 ? { clipSeconds } : {}) }
+        : {}),
     });
     if (list.length >= DOUYIN_STORE_VISIT_SEGMENT_LIMITS.count) break;
   }
@@ -456,9 +491,20 @@ export function mergeStoreVisitSegments(
     }
     if (isStoreVisitLocalSegment(segment)) {
       chainChanged = true;
+      // 保留原声的实拍：同一段素材、入点与截取时长都没变才保留
+      if (segment.keepAudio)
+        return previous.keepAudio &&
+          previous.sceneVideoId === segment.sceneVideoId &&
+          (previous.clipStart || 0) === (segment.clipStart || 0) &&
+          (previous.clipSeconds || 0) === (segment.clipSeconds || 0) &&
+          previous.audioSeconds
+          ? { ...segment, audioSeconds: previous.audioSeconds }
+          : segment;
       return isStoreVisitLocalSegment(previous) &&
+        !previous.keepAudio &&
         previous.lines === segment.lines &&
         (previous.delivery || '') === (segment.delivery || '') &&
+        (previous.speaker || '') === (segment.speaker || '') &&
         previous.audioUrl
         ? {
             ...segment,
@@ -478,9 +524,13 @@ export function mergeStoreVisitSegments(
         (segment.sceneImageIds ?? []).join(',');
     const sameVisual =
       storeVisitVisualSource(previous) === storeVisitVisualSource(segment);
+    // 导演模式换了同框角色，首帧里的人就不对了
+    const sameCast =
+      (previous.cast ?? []).join(',') === (segment.cast ?? []).join(',');
     const keyframe =
       sameScene &&
       sameVisual &&
+      sameCast &&
       previous.shot === segment.shot &&
       previous.keyframe
         ? { keyframe: previous.keyframe }
@@ -491,7 +541,9 @@ export function mergeStoreVisitSegments(
       previous.lines === segment.lines &&
       (previous.action ?? '') === (segment.action ?? '') &&
       (previous.delivery ?? '') === (segment.delivery ?? '') &&
-      (previous.shot ?? 'broll') === (segment.shot ?? 'broll');
+      (previous.shot ?? 'broll') === (segment.shot ?? 'broll') &&
+      sameCast &&
+      (previous.speaker ?? '') === (segment.speaker ?? '');
     if (!unchanged || current?.[index]?.id !== segment.id) chainChanged = true;
     if (chainChanged || !previous.videoId || previous.nativeAudio !== true)
       return { ...segment, ...keyframe };
@@ -537,6 +589,7 @@ export function clearPresenterKeyframes(
  */
 @Injectable()
 export class DouyinWorkbenchRepositoryService {
+  private readonly logger = new Logger(DouyinWorkbenchRepositoryService.name);
   private readonly topics: Collection<DouyinTopicEntity>;
   private readonly counters: Collection<{ _id: string; seq: number }>;
   private readonly gallery: Collection<Record<string, unknown>>;
@@ -545,6 +598,7 @@ export class DouyinWorkbenchRepositoryService {
   constructor(
     @Inject('DS_MONGO_DB') private readonly db: Db,
     private readonly personas: DouyinPersonaRepositoryService,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.topics = db.collection<DouyinTopicEntity>('douyin_topics');
     this.counters = db.collection<{ _id: string; seq: number }>('counters');
@@ -652,7 +706,7 @@ export class DouyinWorkbenchRepositoryService {
   }
 
   /**
-   * @description 校验母选题归属后批量保存用户挑中的脚本（子选题），标题、口播正文与配图偏向一并入库，内容类型固定为短视频。
+   * @description 校验母选题归属后批量保存用户挑中的脚本（子选题），标题、口播正文与配图偏向一并入库，内容类型固定为短视频；探店脚本（从门店开始或从脚本开始）连同写脚本时 AI 挑的预设版式模板（`storeVisit.sceneTemplate`）一起存。
    *   探店脚本记下制作方式，正文写进 `storeVisit.script`（探店工作区按它定门店、生成台词），不带配图偏向与参考图。
    * @keyword-cn 保存AI脚本, 脚本正文, 固定短视频, 分镜配图偏向, 探店脚本
    * @keyword-en persist-ai-scripts, script-body, fixed-short-video, storyboard-image-preference, store-visit-script
@@ -669,6 +723,9 @@ export class DouyinWorkbenchRepositoryService {
       referenceImages?: Array<Partial<DouyinMediaReference>>;
       productionMode?: 'storyboard' | 'store-visit';
       start?: DouyinStoreVisitStart;
+      sceneTemplate?: string;
+      /** 从 AI 候选挑进来时的来源任务与候选键 */
+      source?: { jobId: string; draftKey: string };
     }>,
     scope: DouyinScope,
   ): Promise<Array<Omit<DouyinTopicEntity, '_id'>>> {
@@ -703,10 +760,23 @@ export class DouyinWorkbenchRepositoryService {
         ),
         storeVisit: candidate?.productionMode === 'store-visit',
         scriptFirst: candidate?.start === 'script',
+        // 预设版式模板只给探店脚本记（两种起点都记），ID 不合规的丢掉（模板文件之后被删也没关系，排版时找不到就按内置风格）
+        sceneTemplate:
+          candidate?.productionMode === 'store-visit' &&
+          /^[a-z0-9][a-z0-9-]{1,39}$/.test(String(candidate?.sceneTemplate ?? ''))
+            ? String(candidate.sceneTemplate)
+            : undefined,
         referenceImages:
           candidate?.productionMode === 'store-visit'
             ? []
             : normalizeReferenceImages(candidate?.referenceImages),
+        source:
+          candidate?.source?.jobId && candidate.source.draftKey
+            ? {
+                jobId: String(candidate.source.jobId).slice(0, 100),
+                draftKey: String(candidate.source.draftKey).slice(0, 100),
+              }
+            : undefined,
       }))
       .filter((candidate) => candidate.title.length > 0);
     if (!normalized.length) {
@@ -735,6 +805,12 @@ export class DouyinWorkbenchRepositoryService {
         userId: scope.userId,
         kind: 'child',
         parentId,
+        ...(candidate.source
+          ? {
+              sourceJobId: candidate.source.jobId,
+              sourceDraftKey: candidate.source.draftKey,
+            }
+          : {}),
         title: candidate.title,
         ...(candidate.storeVisit
           ? {
@@ -750,6 +826,9 @@ export class DouyinWorkbenchRepositoryService {
                     }
                   : {}),
                 ...(candidate.scriptFirst ? { start: 'script' as const } : {}),
+                ...(candidate.sceneTemplate
+                  ? { sceneTemplate: candidate.sceneTemplate }
+                  : {}),
                 ...(candidate.script ? { script: candidate.script } : {}),
               },
             }
@@ -822,10 +901,15 @@ export class DouyinWorkbenchRepositoryService {
         sceneImages?: Array<Partial<DouyinStoreVisitSceneImage>>;
         sceneVideos?: Array<Partial<DouyinStoreVisitSceneVideo>>;
         openingScene?: Partial<DouyinStoreVisitOpeningScene> | null;
-        openingMaterial?: { source: 'gallery' | 'previous-layout'; imageId?: number } | null;
+        openingMaterial?: {
+          source: 'gallery' | 'previous-layout';
+          imageId?: number;
+        } | null;
         sceneDescription?: string;
         lines?: string;
         segments?: Array<Partial<DouyinStoreVisitSegment>>;
+        /** 导演模式排成镜头时的角色快照（服务端内部写，接口不收） */
+        dramaCast?: DouyinDramaCastMember[];
       };
       autoConcatShots?: boolean;
       storyboard?: DouyinStoryboardShot[];
@@ -833,6 +917,7 @@ export class DouyinWorkbenchRepositoryService {
     },
     scope: DouyinScope,
     expectedRevision?: Date,
+    options: { track?: BehaviorChannel } = {},
   ): Promise<DouyinTopicEntity | null> {
     const current = await this.get(id, scope);
     if (!current) return null;
@@ -1035,6 +1120,12 @@ export class DouyinWorkbenchRepositoryService {
     ) {
       nested['storeVisit.start'] = input.storeVisit.start;
     }
+    if (input.storeVisit?.dramaCast !== undefined) {
+      if (current.storeVisit?.start !== 'drama' || !current.storeVisit.drama)
+        throw new BadRequestException('这条脚本不是导演模式的章节');
+      nested['storeVisit.drama.cast'] = input.storeVisit.dramaCast;
+      nested['storeVisit.drama.arrangedAt'] = new Date();
+    }
     // 分段只收台词、场景、画面描述与镜头类型，首帧、成片与配音按段 ID 从已保存的分段接上；全文台词跟着分段走
     if (input.storeVisit?.segments !== undefined) {
       if (current.kind !== 'child')
@@ -1145,7 +1236,8 @@ export class DouyinWorkbenchRepositoryService {
         .slice(0, 2000);
     }
     const savedSegments = current.storeVisit?.segments ?? [];
-    const segments = (nested['storeVisit.segments'] ?? savedSegments) as DouyinStoreVisitSegment[];
+    const segments = (nested['storeVisit.segments'] ??
+      savedSegments) as DouyinStoreVisitSegment[];
     const opening = input.storeVisit?.openingMaterial;
     const previousMaterial = current.storeVisit?.openingMaterial;
     let nextMaterial = previousMaterial;
@@ -1154,16 +1246,24 @@ export class DouyinWorkbenchRepositoryService {
         throw new BadRequestException('请在视频草稿的第 1 段选择开场素材');
       nextMaterial = null;
       if (opening?.source === 'gallery') {
-        if (!opening.imageId) throw new BadRequestException('请选择一张图库图片');
+        if (!opening.imageId)
+          throw new BadRequestException('请选择一张图库图片');
         const image = await this.requireImage(opening.imageId, scope);
         const url = typeof image.url === 'string' ? image.url.trim() : '';
         if (!url) throw new BadRequestException('所选图片没有可用地址');
-        nextMaterial = { imageId: opening.imageId, url, name: String(image.name || '开场图片') };
+        nextMaterial = {
+          imageId: opening.imageId,
+          url,
+          name: String(image.name || '开场图片'),
+        };
       } else if (opening?.source === 'previous-layout') {
         const firstId = segments[0]?.id;
-        const url = (firstId ? current.videoTemplate?.variants?.[firstId]?.coverUrl?.trim() : '') ||
-          current.videoTemplate?.coverUrl?.trim();
-        if (!url) throw new BadRequestException('当前草稿没有可用的旧版式预览图');
+        const url =
+          (firstId
+            ? current.videoTemplate?.variants?.[firstId]?.coverUrl?.trim()
+            : '') || current.videoTemplate?.coverUrl?.trim();
+        if (!url)
+          throw new BadRequestException('当前草稿没有可用的旧版式预览图');
         nextMaterial = { url, name: '已有开场图' };
       } else if (opening !== null) {
         throw new BadRequestException('不支持的开场素材来源');
@@ -1174,18 +1274,38 @@ export class DouyinWorkbenchRepositoryService {
     const oldOpeningId = savedSegments[0]?.id;
     const openingId = segments[0]?.id;
     const firstChanged = oldOpeningId !== openingId;
-    if (previousMaterial?.url !== nextMaterial?.url ||
-        (firstChanged && (previousMaterial?.url || nextMaterial?.url))) {
-      const invalidatedIds = new Set(firstChanged ? [oldOpeningId, openingId] : [openingId]);
+    if (
+      previousMaterial?.url !== nextMaterial?.url ||
+      (firstChanged && (previousMaterial?.url || nextMaterial?.url))
+    ) {
+      const invalidatedIds = new Set(
+        firstChanged ? [oldOpeningId, openingId] : [openingId],
+      );
       let invalidating = false;
       nested['storeVisit.segments'] = segments.map((segment, index) => {
         if (isStoreVisitVisualStart(segments, index)) invalidating = false;
-        if (invalidatedIds.has(segment.id) && !isStoreVisitLocalSegment(segment)) invalidating = true;
+        if (
+          invalidatedIds.has(segment.id) &&
+          !isStoreVisitLocalSegment(segment)
+        )
+          invalidating = true;
         if (!invalidating) return segment;
-        const { videoId, audioUrl, audioSeconds, voiceId, nativeAudio, ...draft } = segment;
+        const {
+          videoId,
+          audioUrl,
+          audioSeconds,
+          voiceId,
+          nativeAudio,
+          ...draft
+        } = segment;
         return draft;
       });
-      if (segments.length && [segments[0], savedSegments[0]].some((segment) => segment && !isStoreVisitLocalSegment(segment))) {
+      if (
+        segments.length &&
+        [segments[0], savedSegments[0]].some(
+          (segment) => segment && !isStoreVisitLocalSegment(segment),
+        )
+      ) {
         unset.generatedVideoId = '';
       }
       expectedRevision ??= current.updatedAt;
@@ -1210,7 +1330,122 @@ export class DouyinWorkbenchRepositoryService {
     );
     if (!saved && expectedRevision)
       throw new BadRequestException('草稿在生成期间有更新，请刷新后重试');
+    if (saved) this.trackUpdate(current, saved, scope, options.track);
     return saved;
+  }
+
+  /**
+   * @description 保存后的埋点：界面或 AI 改了标题 / 脚本 / 台词 / 分镜口播记一次编辑（30 分钟内合并）；
+   *   绑上新成片时（各种出片方式都走这里）记下「脚本 ↔ 成片」配对，并把选题回写到视频库记录上。
+   * @keyword-cn 选题保存埋点, 脚本成片配对
+   * @keyword-en topic-update-tracking, script-video-pairing
+   */
+  private trackUpdate(
+    before: DouyinTopicEntity,
+    after: DouyinTopicEntity,
+    scope: DouyinScope,
+    track?: BehaviorChannel,
+  ): void {
+    if (track && after.kind === 'child') {
+      void this.behavior?.recordEdit({
+        actor: scope,
+        type: 'douyin.script.edit',
+        channel: track,
+        subject: `douyin-topic:${after.id}`,
+        data: {
+          topicId: after.id,
+          motherId: after.parentId,
+          productionMode: after.productionMode ?? 'storyboard',
+          sourceJobId: after.sourceJobId,
+          sourceDraftKey: after.sourceDraftKey,
+        },
+        before: scriptEditSnapshot(before),
+        after: scriptEditSnapshot(after),
+      });
+    }
+    const videoId = after.generatedVideoId;
+    if (videoId && videoId !== before.generatedVideoId) {
+      void this.linkVideoToTopic(videoId, after, scope);
+      void this.behavior?.record({
+        actor: scope,
+        type: 'douyin.video.saved',
+        channel: 'system',
+        subject: `douyin-topic:${after.id}`,
+        data: {
+          topicId: after.id,
+          motherId: after.parentId,
+          videoId,
+          previousVideoId: before.generatedVideoId,
+          productionMode: after.productionMode ?? 'storyboard',
+          sourceJobId: after.sourceJobId,
+          sourceDraftKey: after.sourceDraftKey,
+          scriptStyle: after.scriptStyle,
+          personaId: after.personaId,
+          ...scriptEditSnapshot(after),
+          storeName: after.storeVisit?.storeName,
+          shotCount:
+            after.storyboard?.length || after.storeVisit?.segments?.length || 0,
+        },
+      });
+    }
+  }
+
+  /**
+   * @description 把成片所属的选题写回视频库记录（`topicId` / `topicPlatform`），视频库里也能找回它来自哪条脚本；失败只告警。
+   * @keyword-cn 成片回写选题
+   * @keyword-en link-video-to-topic
+   */
+  private async linkVideoToTopic(
+    videoId: number,
+    topic: DouyinTopicEntity,
+    scope: DouyinScope,
+  ): Promise<void> {
+    try {
+      await this.videos.updateOne(
+        { id: videoId, ...this.tenantFilter(scope.tenantId) },
+        {
+          $set: {
+            topicId: topic.id,
+            topicPlatform: 'douyin',
+            topicTitle: topic.title,
+          },
+        },
+      );
+    } catch (error) {
+      this.logger.warn(
+        `[linkVideoToTopic] video=${videoId} topic=${topic.id}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * @description 记下 AI 写脚本时挑的预设版式模板（`storeVisit.sceneTemplate`）：只在这条脚本还没有模板、也还没排过版式场景时写，
+   *   已有模板（写脚本时挑过或用户选过）或已经排过版的不改，避免重写脚本把已经定好的样子换掉。
+   * @keyword-cn 记录AI挑的模板, 不覆盖已定模板
+   * @keyword-en adopt-scene-template, keep-decided-template
+   * @param {number} id 子选题（脚本）ID。
+   * @param {string} templateId 预设模板 ID。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<boolean>} 是否写入。
+   */
+  async adoptStoreVisitSceneTemplate(
+    id: number,
+    templateId: string,
+    scope: DouyinScope,
+  ): Promise<boolean> {
+    if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(templateId)) return false;
+    const result = await this.topics.updateOne(
+      {
+        ...this.scopeFilter(scope),
+        id,
+        kind: 'child',
+        productionMode: 'store-visit',
+        'storeVisit.sceneTemplate': { $exists: false },
+        videoScenes: { $exists: false },
+      },
+      { $set: { 'storeVisit.sceneTemplate': templateId, updatedAt: new Date() } },
+    );
+    return result.modifiedCount > 0;
   }
 
   /**
@@ -1243,6 +1478,65 @@ export class DouyinWorkbenchRepositoryService {
    * @param {DouyinScope} scope 租户用户作用域。
    * @returns {Promise<DouyinTopicEntity|null>} 更新后的选题，不存在时为 null。
    */
+  /**
+   * @description 写入 AI 自动选的背景音乐：只在用户没自己选过（没有设置，或之前也是 AI 选的）时写，免得和用户刚做的选择撞车。
+   * @keyword-cn 写入自动配乐, 不覆盖用户选择
+   * @keyword-en set-auto-background-music, keep-user-choice
+   * @param id 子选题 ID。
+   * @param setting 自动选的音乐设置（`source=ai`）。
+   * @param scope 租户用户作用域。
+   * @returns 更新后的选题；用户已经自己选过时为 null。
+   */
+  async setAutoBackgroundMusic(
+    id: number,
+    setting: DouyinBackgroundMusicSetting,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity | null> {
+    return await this.topics.findOneAndUpdate(
+      {
+        $and: [
+          { ...this.scopeFilter(scope), id, kind: 'child' },
+          {
+            $or: [
+              { backgroundMusic: { $exists: false } },
+              { 'backgroundMusic.source': 'ai' },
+            ],
+          },
+        ],
+      },
+      { $set: { backgroundMusic: setting, updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  /**
+   * @description 写一个 AI 动效素材的生成状态：只在登记表里这一项还是同一个描述时写（期间重新规划换掉了就不写）。
+   * @keyword-cn 写动效素材状态, 特效登记
+   * @keyword-en set-fx-clip, fx-registry
+   * @param id 子选题 ID。
+   * @param key 登记表的键。
+   * @param clip 最新状态。
+   * @param scope 租户用户作用域。
+   * @returns 更新后的选题；这一项已被换掉时为 null。
+   */
+  async setVideoFxClip(
+    id: number,
+    key: string,
+    clip: DouyinFxClip,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity | null> {
+    return await this.topics.findOneAndUpdate(
+      {
+        ...this.scopeFilter(scope),
+        id,
+        kind: 'child',
+        [`videoTemplate.kit.fx.${key}.prompt`]: clip.prompt,
+      },
+      { $set: { [`videoTemplate.kit.fx.${key}`]: clip } },
+      { returnDocument: 'after' },
+    );
+  }
+
   async setVideoTemplate(
     id: number,
     template: DouyinVideoTemplate | null,
@@ -1253,6 +1547,27 @@ export class DouyinWorkbenchRepositoryService {
       template
         ? { $set: { videoTemplate: template, updatedAt: new Date() } }
         : { $unset: { videoTemplate: '' }, $set: { updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  /**
+   * @description 写入子选题排好的版式场景（杂志 / 满屏 / 宫格与文字图层），只改 `videoScenes`。
+   * @keyword-cn 保存版式场景, 写入排版
+   * @keyword-en save-video-scenes, persist-scene-layout
+   * @param {number} id 子选题（脚本）ID。
+   * @param {DouyinVideoScenes} scenes 版式场景。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<DouyinTopicEntity|null>} 更新后的选题，不存在时为 null。
+   */
+  async setVideoScenes(
+    id: number,
+    scenes: DouyinVideoScenes,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity | null> {
+    return await this.topics.findOneAndUpdate(
+      { ...this.scopeFilter(scope), id, kind: 'child' },
+      { $set: { videoScenes: scenes, updatedAt: new Date() } },
       { returnDocument: 'after' },
     );
   }
@@ -1406,7 +1721,8 @@ export class DouyinWorkbenchRepositoryService {
     segmentId: string,
     output: {
       videoId?: number;
-      audioUrl: string;
+      /** 保留原声的实拍片段没有配音，不传时清掉旧配音 */
+      audioUrl?: string;
       audioSeconds: number;
       voiceId: string;
       nativeAudio?: boolean;
@@ -1641,6 +1957,20 @@ export class DouyinWorkbenchRepositoryService {
       ...this.scopeFilter(scope),
       id: { $in: ids },
     });
+    if (result.deletedCount) {
+      // 选题是硬删除且不级联，删之前记下哪些脚本带过成片，归类时据此把对应条目标成已删
+      void this.behavior?.record({
+        actor: scope,
+        type: 'douyin.topic.delete',
+        subject: `douyin-topic:${id}`,
+        data: {
+          topicId: id,
+          kind: current.kind,
+          title: current.title,
+          topicIds: ids,
+        },
+      });
+    }
     return result.deletedCount;
   }
 
@@ -1700,6 +2030,192 @@ export class DouyinWorkbenchRepositoryService {
       if (!row)
         throw new BadRequestException('DOUYIN_STORYBOARD_MEDIA_NOT_FOUND');
     }
+  }
+
+  /**
+   * @description 新建导演项目：母选题（出片方式记为探店统一出片）带上导演项目（主题、剧情、空角色表与章节），不像探店母选题那样自动建草稿脚本，章节写剧本时才建。
+   * @keyword-cn 新建导演项目, 导演母选题
+   * @keyword-en create-drama-project, drama-mother-topic
+   * @param input 标题与规整好的导演项目。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<DouyinTopicEntity>} 新母选题。
+   */
+  async createDrama(
+    input: { title: string; drama: DouyinDramaProject },
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity> {
+    const now = new Date();
+    const doc: DouyinTopicEntity = {
+      _id: new ObjectId(),
+      id: await this.nextId(),
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      kind: 'mother',
+      title: input.title.trim().slice(0, 100),
+      productionMode: 'store-visit',
+      drama: { ...input.drama, updatedAt: now },
+      platform: 'douyin',
+      storyboard: [],
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.topics.insertOne(doc);
+    return doc;
+  }
+
+  /**
+   * @description 读取导演项目（母选题），不是导演项目时为 null。
+   * @keyword-cn 读取导演项目
+   * @keyword-en get-drama-project
+   */
+  async getDrama(
+    id: number,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity | null> {
+    return await this.topics.findOne({
+      ...this.scopeFilter(scope),
+      id,
+      kind: 'mother',
+      drama: { $exists: true },
+    });
+  }
+
+  /**
+   * @description 保存导演项目：角色的形象照按租户图库校验、实拍片段按视频库校验（人物库角色的形象不走这里，出片前按人物记录取），整份覆盖。
+   * @keyword-cn 保存导演项目, 校验角色素材
+   * @keyword-en save-drama-project, validate-cast-media
+   * @param {number} id 母选题 ID。
+   * @param {DouyinDramaProject} drama 规整好的导演项目。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<DouyinTopicEntity|null>} 保存后的母选题，不存在时为 null。
+   */
+  async saveDrama(
+    id: number,
+    drama: DouyinDramaProject,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity | null> {
+    await this.validateMediaReferences(
+      drama.cast.flatMap((member) => [
+        ...(member.face && !member.personaId ? [member.face] : []),
+        ...(member.footage ?? []),
+      ]),
+      scope,
+    );
+    const now = new Date();
+    return await this.topics.findOneAndUpdate(
+      {
+        ...this.scopeFilter(scope),
+        id,
+        kind: 'mother',
+        drama: { $exists: true },
+      },
+      { $set: { drama: { ...drama, updatedAt: now }, updatedAt: now } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  /**
+   * @description 给导演项目的一章建脚本（子选题）：探店统一出片、起点 `drama`，带上这一章的流程图，并把子选题 ID 记回章节；
+   *   这一章已经有脚本时直接返回它。
+   * @keyword-cn 建章节脚本, 章节子选题
+   * @keyword-en create-chapter-topic, chapter-child-topic
+   * @param mother 导演项目母选题。
+   * @param chapter 章节。
+   * @param graph 这一章的流程图。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @returns {Promise<DouyinTopicEntity>} 章节脚本。
+   */
+  async ensureDramaChapter(
+    mother: DouyinTopicEntity,
+    chapter: DouyinDramaChapter,
+    graph: DouyinDramaGraph,
+    scope: DouyinScope,
+  ): Promise<DouyinTopicEntity> {
+    if (chapter.topicId) {
+      const existing = await this.topics.findOne({
+        ...this.scopeFilter(scope),
+        id: chapter.topicId,
+        kind: 'child',
+        parentId: mother.id,
+      });
+      if (existing) return existing;
+    }
+    const now = new Date();
+    const doc: DouyinTopicEntity = {
+      _id: new ObjectId(),
+      id: await this.nextId(),
+      tenantId: scope.tenantId,
+      userId: scope.userId,
+      kind: 'child',
+      parentId: mother.id,
+      title: `第${chapter.no}章 ${chapter.title}`.slice(0, 100),
+      productionMode: 'store-visit',
+      topicType: '短视频',
+      storeVisit: {
+        template: 'voiceover',
+        start: 'drama',
+        drama: { chapterId: chapter.id, graph },
+      },
+      platform: 'douyin',
+      storyboard: [],
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.topics.insertOne(doc);
+    await this.topics.updateOne(
+      {
+        ...this.scopeFilter(scope),
+        id: mother.id,
+        kind: 'mother',
+        'drama.chapters.id': chapter.id,
+      },
+      {
+        $set: {
+          'drama.chapters.$[chapter].topicId': doc.id,
+          updatedAt: now,
+        },
+      },
+      { arrayFilters: [{ 'chapter.id': chapter.id }] },
+    );
+    return doc;
+  }
+
+  /**
+   * @description 保存一章的流程图（只改流程图与写作时间，不动分段与成片），只对导演模式的章节生效。
+   * @keyword-cn 保存章节流程图
+   * @keyword-en save-chapter-graph
+   * @param {number} id 章节脚本 ID。
+   * @param {DouyinDramaGraph} graph 规整好的流程图。
+   * @param {DouyinScope} scope 租户用户作用域。
+   * @param {{written?: boolean, title?: string}} [extra] `written` 为真时记下 AI 编剧写作时间，`title` 顺手改脚本标题。
+   * @returns {Promise<DouyinTopicEntity|null>} 保存后的章节脚本，不存在时为 null。
+   */
+  async saveDramaGraph(
+    id: number,
+    graph: DouyinDramaGraph,
+    scope: DouyinScope,
+    extra: { written?: boolean; title?: string } = {},
+  ): Promise<DouyinTopicEntity | null> {
+    const now = new Date();
+    return await this.topics.findOneAndUpdate(
+      {
+        ...this.scopeFilter(scope),
+        id,
+        kind: 'child',
+        'storeVisit.start': 'drama',
+      },
+      {
+        $set: {
+          'storeVisit.drama.graph': graph,
+          ...(extra.written ? { 'storeVisit.drama.writtenAt': now } : {}),
+          ...(extra.title ? { title: extra.title.slice(0, 100) } : {}),
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' },
+    );
   }
 
   /**
@@ -1806,4 +2322,29 @@ export class DouyinWorkbenchRepositoryService {
     delete view._id;
     return view as Omit<DouyinTopicEntity, '_id'>;
   }
+}
+
+/**
+ * @description 脚本编辑快照：标题、脚本正文（探店写在 `storeVisit.script`）、探店台词与分镜口播；只换图、换音乐这类改动快照不变。
+ * @keyword-cn 脚本编辑快照
+ * @keyword-en script-edit-snapshot
+ */
+function scriptEditSnapshot(topic: DouyinTopicEntity): {
+  title: string;
+  script: string;
+  lines: string;
+  narration: string;
+} {
+  return {
+    title: topic.title ?? '',
+    script: clipBehaviorText(topic.storeVisit?.script ?? topic.script, 8000),
+    lines: clipBehaviorText(topic.storeVisit?.lines, 4000),
+    narration: clipBehaviorText(
+      (topic.storyboard ?? [])
+        .map((shot) => shot.narration ?? '')
+        .filter(Boolean)
+        .join('\n'),
+      4000,
+    ),
+  };
 }

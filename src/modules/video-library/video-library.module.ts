@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BehaviorModule } from '../behavior/behavior.module.js';
 import { DataSourceModule } from '../data-source/data-source.module.js';
 import { AdminModule } from '../admin/admin.module.js';
 import { AliyunConfigModule } from '../aliyun-config/aliyun-config.module.js';
@@ -15,7 +16,7 @@ import { OssStorageService } from './services/oss-storage.service.js';
  * @keyword-en video-library-module
  */
 @Module({
-  imports: [DataSourceModule, AdminModule, AliyunConfigModule],
+  imports: [DataSourceModule, AdminModule, AliyunConfigModule, BehaviorModule],
   controllers: [VideoLibraryController],
   providers: [VideoLibraryService, VideoGroupService, OssStorageService],
   exports: [VideoLibraryService, VideoGroupService, OssStorageService],

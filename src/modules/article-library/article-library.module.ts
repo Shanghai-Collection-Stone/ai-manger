@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DataSourceModule } from '../data-source/data-source.module.js';
 import { AdminModule } from '../admin/admin.module.js';
 import { TodoModule } from '../todo/todo.module.js';
+import { BehaviorModule } from '../behavior/behavior.module.js';
 import { ArticleLibraryController } from './controller/article-library.controller.js';
 import { ArticleLibraryTaskController } from './controller/article-library-task.controller.js';
 import { ArticleLibraryService } from './services/article-library.service.js';
@@ -12,7 +13,7 @@ import { ArticleService } from './services/article.service.js';
  * @keyword-en article library module crud queue lease task api
  */
 @Module({
-  imports: [DataSourceModule, AdminModule, TodoModule],
+  imports: [DataSourceModule, AdminModule, TodoModule, BehaviorModule],
   controllers: [ArticleLibraryController, ArticleLibraryTaskController],
   providers: [ArticleLibraryService, ArticleService],
   exports: [ArticleLibraryService, ArticleService],

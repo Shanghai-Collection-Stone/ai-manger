@@ -68,6 +68,11 @@ export interface AgentConfig {
    *   每轮请求更短；适合只调少量业务工具的一次性任务。
    */
   lightweight?: boolean;
+  /**
+   * @description 单次回复最多输出多少 token；不传按各家默认（LangChain 的 ChatAnthropic 默认只有 2048，
+   *   走 Anthropic 兼容协议的 MiniMax 长 JSON 会被截断）。只给需要长输出的调用设。
+   */
+  maxTokens?: number;
 }
 
 /**

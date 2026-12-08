@@ -1,0 +1,42 @@
+{
+  "name": "漫画分镜",
+  "description": "白底黑色网点，漫画格一样的黑粗框照片配红色错位投影，黑色胖字标题压黄色荧光底，对话气泡、星星和速度线，搞笑、热闹、有梗",
+  "suits": ["亲子", "游乐园", "零食", "二次元", "手作", "桌游", "宠物", "搞笑"],
+  "scriptHint": "标题像漫画分镜里的大字旁白，夸张、有梗，可以带拟声词；小字像角色气泡里的一句吐槽",
+  "order": 120,
+  "base": "pop",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.35 },
+  "colors": { "panel": "#FFFDF6", "jet": "#121212", "hot": "#FF4D3D", "sun": "#FFE14D" },
+  "background": { "color": "panel", "pattern": "dots", "patternColor": "jet", "patternAlpha": 0.13, "gap": 22 },
+  "window": {
+    "side": 60, "gap": 76, "bottom": 1440, "fit": "fill",
+    "card": { "color": "jet", "inset": 10, "foot": 0, "shadow": false,
+      "backing": { "color": "hot", "tilt": 0, "dx": 20, "dy": 20 } }
+  },
+  "title": {
+    "font": "chunky", "max": 150, "top": 160, "step": 156, "side": 60, "align": "left",
+    "fill": "jet", "tilt": -3, "stagger": 36, "spacing": 0.02,
+    "highlight": { "color": "sun", "alpha": 1, "height": 0.46 }
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "chunky", "size": 24, "color": "panel", "fill": "jet", "radius": 0, "tilt": -2,
+      "at": "canvas-top-left", "dx": 60, "dy": 64, "delay": 0 },
+    { "kind": "sticker", "text": "EP.{no}", "font": "chunky", "size": 30, "color": "panel", "fill": "hot", "stroke": "jet", "strokeWidth": 4, "radius": 0, "tilt": 4,
+      "at": "canvas-top-right", "align": "top-right", "dx": -60, "dy": 58, "delay": 0.1 },
+    { "kind": "text", "text": "{en}", "font": "bold", "size": 22, "color": "jet", "spacing": 0.25,
+      "at": "title-below", "dx": 2, "dy": 18, "delay": 0.4 },
+    { "kind": "bubble", "text": "{caption}", "font": "chunky", "size": 40, "color": "jet", "fill": "panel", "stroke": "jet", "strokeWidth": 5, "tilt": -2, "maxWidth": 600,
+      "at": "window-bottom-left", "align": "bottom-left", "dx": 28, "dy": -40, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "star", "size": 84, "color": "sun", "ink": "jet", "strokeWidth": 4, "tilt": 12, "at": "title-end", "dx": 10, "dy": -12, "delay": 0.35 },
+    { "kind": "sparkle", "size": 70, "color": "panel", "ink": "jet", "strokeWidth": 4, "at": "window-top-right", "align": "center", "dx": -50, "dy": 60, "delay": 0.5 },
+    { "kind": "splatter", "size": 160, "height": 90, "color": "hot", "at": "window-top-left", "align": "center", "dx": 10, "dy": 0, "delay": 0.3 },
+    { "kind": "stripes", "size": 150, "height": 100, "color": "jet", "count": 4, "strokeWidth": 9, "at": "canvas-top-right", "align": "top-right", "dx": -40, "dy": 300, "delay": 0.2 }
+  ],
+  "tag": { "kind": "sticker", "text": "EP.{no} {brand}", "font": "chunky", "size": 28, "color": "panel", "fill": "jet", "radius": 0, "tilt": -3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "bubble", "font": "chunky", "size": 32, "color": "jet", "fill": "panel", "stroke": "jet", "strokeWidth": 4 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "chunky", "size": 24, "color": "jet", "fill": "sun", "stroke": "jet", "strokeWidth": 3, "radius": 0 }
+}

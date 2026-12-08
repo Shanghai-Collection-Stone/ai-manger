@@ -1,0 +1,40 @@
+{
+  "name": "旅行明信片",
+  "description": "米白信纸横线底，带投影的白边照片，楷体手写标题，右上角红色邮票盖着圆形邮戳，像从旅途中寄回来的一张明信片",
+  "suits": ["旅行", "景点", "民宿", "海边", "古镇", "城市漫游", "露营", "自驾"],
+  "scriptHint": "标题像明信片上写给朋友的一句话，第一人称、温柔、有地点感；小字像在背面补的一句见闻",
+  "order": 130,
+  "base": "scrapbook",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.45 },
+  "colors": { "letter": "#F6F1E7", "navy": "#23395B", "stamp": "#D9534F" },
+  "background": { "color": "letter", "pattern": "lines", "patternColor": "navy", "patternAlpha": 0.08, "gap": 64 },
+  "window": {
+    "side": 72, "gap": 84, "bottom": 1420, "fit": "fit", "maxRatio": 1.5, "center": true,
+    "card": { "color": "white", "inset": 18, "foot": 0, "shadow": true }
+  },
+  "title": { "font": "kai", "max": 120, "top": 236, "step": 136, "side": 72, "align": "left", "fill": "navy", "spacing": 0.04 },
+  "page": [
+    { "kind": "text", "text": "POST CARD", "font": "serif", "size": 40, "color": "navy", "spacing": 0.3,
+      "at": "canvas-top-left", "dx": 72, "dy": 80, "delay": 0 },
+    { "kind": "text", "text": "寄自 {brand}", "font": "kai", "size": 26, "color": "navy", "alpha": 0.8,
+      "at": "canvas-top-left", "dx": 74, "dy": 142, "delay": 0.05 },
+    { "kind": "sticker", "text": "NO.{no}", "font": "serif", "size": 36, "color": "letter", "fill": "stamp", "stroke": "white", "strokeWidth": 6, "radius": 2, "tilt": 3,
+      "at": "canvas-top-right", "align": "top-right", "dx": -76, "dy": 78, "delay": 0.1 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 22, "color": "navy", "alpha": 0.7, "spacing": 0.3,
+      "at": "title-below", "dx": 2, "dy": 18, "delay": 0.4 },
+    { "kind": "text", "text": "{caption}", "font": "kai", "size": 32, "color": "navy", "spacing": 0.04, "maxWidth": 640,
+      "at": "card-bottom-left", "align": "top-left", "dx": 0, "dy": 28, "delay": 0.7, "enter": "rise" },
+    { "kind": "pin", "text": "{label}", "font": "kai", "size": 24, "color": "navy", "fill": "letter", "stroke": "navy", "strokeWidth": 2,
+      "at": "card-bottom-right", "align": "top-right", "dx": 0, "dy": 24, "delay": 0.8 }
+  ],
+  "decorations": [
+    { "kind": "circle", "size": 150, "color": "navy", "strokeWidth": 4, "alpha": 0.55, "at": "canvas-top-right", "align": "center", "dx": -210, "dy": 150, "delay": 0.2 },
+    { "kind": "squiggle", "size": 200, "height": 36, "color": "navy", "strokeWidth": 4, "at": "canvas-top-right", "align": "center", "dx": -110, "dy": 196, "delay": 0.25 },
+    { "kind": "tape", "size": 150, "height": 44, "color": "stamp", "alpha": 0.35, "tilt": -30, "at": "window-top-left", "align": "center", "dx": -14, "dy": -24, "delay": 0.9 }
+  ],
+  "tag": { "kind": "sticker", "text": "第{no}站 · {brand}", "font": "kai", "size": 26, "color": "letter", "fill": "navy", "radius": 4,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "kai", "size": 30, "color": "navy", "fill": "letter", "stroke": "navy", "strokeWidth": 2 },
+  "label": { "kind": "pin", "text": "{label}", "font": "kai", "size": 22, "color": "navy", "fill": "letter", "stroke": "navy", "strokeWidth": 2 }
+}

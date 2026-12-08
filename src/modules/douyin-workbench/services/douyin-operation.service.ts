@@ -685,7 +685,7 @@ export class DouyinOperationService {
   }
 
   /**
-   * @description 收敛超过 30 分钟无回报的客户端合成，并查询当前用户调用的真实状态与业务结果；等模型空位的记录补上前面还有几个。
+   * @description 收敛卡住（没心跳、没进展或跑太久）的客户端合成，并查询当前用户调用的真实状态与业务结果；等模型空位的记录补上前面还有几个。
    * @keyword-cn 查询抖音调用, 真实接口结果
    * @keyword-en list-douyin-operations, real-api-result
    */
@@ -1043,6 +1043,7 @@ export class DouyinOperationService {
       startedAt: row.startedAt,
       result: row.result,
       ...presentDouyinVideoError(row),
+      progressAt: row.progressAt,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };

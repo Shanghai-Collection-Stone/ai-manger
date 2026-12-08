@@ -221,9 +221,13 @@ export class DouyinWorkbenchAgentService {
     });
     if (errors.length)
       throw new BadRequestException(describeValidationErrors(errors));
-    const saved = expectedRevision
-      ? await this.repository.update(topicId, dto, scope, expectedRevision)
-      : await this.repository.update(topicId, dto, scope);
+    const saved = await this.repository.update(
+      topicId,
+      dto,
+      scope,
+      expectedRevision,
+      { track: 'mcp' },
+    );
     if (!saved) throw new NotFoundException('DOUYIN_TOPIC_NOT_FOUND');
     await this.director.schedule(saved.id, scope);
     return (await this.repository.get(saved.id, scope)) ?? saved;
@@ -1898,7 +1902,7 @@ export class DouyinWorkbenchAgentService {
     items: Array<{ key: string; title?: string; script?: string }>,
     scope: DouyinScope,
   ) {
-    return await this.generationJobs.confirmDrafts(jobId, items, scope);
+    return await this.generationJobs.confirmDrafts(jobId, items, scope, 'mcp');
   }
 
   /**

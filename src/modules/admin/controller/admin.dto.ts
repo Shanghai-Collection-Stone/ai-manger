@@ -19,7 +19,11 @@ import type {
   DataSourceStatus,
   MongoConnectionConfig,
 } from '../../data-source/entities/data-source.entity.js';
-import type { AdminUserRole } from '../entities/admin.entity.js';
+import {
+  AI_IMAGE_QUALITIES,
+  type AdminUserRole,
+  type AiImageQuality,
+} from '../entities/admin.entity.js';
 
 /**
  * @description 自助注销账号请求体。只要密码——注销不可逆，必须二次确认身份；
@@ -254,6 +258,11 @@ export class UpsertAiProviderDto {
   @IsInt()
   @Min(0)
   fixedTokensPerCall?: number;
+
+  /** 生图质量，仅 image 类别使用 */
+  @IsOptional()
+  @IsIn(AI_IMAGE_QUALITIES)
+  imageQuality?: AiImageQuality;
 }
 
 /**
@@ -310,6 +319,11 @@ export class UpdateAiProviderDto {
   @IsInt()
   @Min(0)
   fixedTokensPerCall?: number;
+
+  /** 生图质量，仅 image 类别使用 */
+  @IsOptional()
+  @IsIn(AI_IMAGE_QUALITIES)
+  imageQuality?: AiImageQuality;
 }
 
 /**

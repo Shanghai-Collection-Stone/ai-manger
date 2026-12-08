@@ -12,7 +12,7 @@ import { TenantMcpAuthGuard } from '../controller/tenant-mcp-auth.guard.js';
 import { TenantMcpService } from './tenant-mcp.service.js';
 import { TenantMcpToolsService } from './tenant-mcp-tools.service.js';
 import { TenantMcpProtocolService } from './tenant-mcp-protocol.service.js';
-import { TENANT_MCP_TOOLS } from '../tenant-mcp.tools.js';
+import { McpRichToolResult, TENANT_MCP_TOOLS } from '../tenant-mcp.tools.js';
 
 jest.mock('./tenant-mcp-tools.service.js', () => ({
   TenantMcpToolsService: class {},
@@ -137,7 +137,7 @@ describe('MCP Streamable HTTP 协议', () => {
       .expect(405);
   });
 
-  it('全部授权时发现 45 个工具（含 29 个抖音工作台工具），每个都有名称、用途说明和 JSON Schema 参数结构', async () => {
+  it('全部授权时发现 67 个工具（含 29 个抖音工作台工具、22 个团队记忆工具），每个都有名称、用途说明和 JSON Schema 参数结构', async () => {
     permissions = Object.keys(TENANT_MCP_TOOLS);
     await client.connect(
       new StreamableHTTPClientTransport(new URL(url), {
@@ -147,7 +147,7 @@ describe('MCP Streamable HTTP 协议', () => {
     expect(client.getServerCapabilities()).toEqual({ tools: {} });
     expect(client.getInstructions()).toContain('tools/list');
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(45);
+    expect(tools).toHaveLength(67);
     expect(tools.map((tool) => tool.name)).toEqual(
       Object.keys(TENANT_MCP_TOOLS),
     );
@@ -247,5 +247,50 @@ describe('MCP Streamable HTTP 协议', () => {
       content: [{ type: 'text', text: 'MCP_TOOL_EXECUTION_FAILED' }],
     });
     expect(JSON.stringify(result)).not.toContain('internal-sensitive-error');
+  });
+
+  it('填不了请求头的客户端可以把密钥放在链接 ?key= 里，后续调用沿用同一凭证', async () => {
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${url}?key=test-key`)),
+    );
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      'library_list',
+    ]);
+    await expect(
+      client.callTool({ name: 'library_list', arguments: {} }),
+    ).resolves.toMatchObject({ structuredContent: { items: [], total: 0 } });
+    await request(app.getHttpServer())
+      .post(`/api/mcp/${endpointId}?key=wrong-key`)
+      .send({})
+      .expect(401);
+  });
+
+  it('团队记忆读图片：文本结果之外附 MCP 图片内容，结构化结果里不带 base64', async () => {
+    permissions = ['memory_read'];
+    execute.mockResolvedValueOnce(
+      new McpRichToolResult({ file: { path: '/成员/张三/a.png' } }, [
+        { data: 'aGVsbG8=', mimeType: 'image/jpeg' },
+      ]),
+    );
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { Authorization: 'Bearer test-key' } },
+      }),
+    );
+    const result = await client.callTool({
+      name: 'memory_read',
+      arguments: { path: '/成员/张三/a.png' },
+    });
+    expect(result.content).toEqual([
+      {
+        type: 'text',
+        text: JSON.stringify({ file: { path: '/成员/张三/a.png' } }),
+      },
+      { type: 'image', data: 'aGVsbG8=', mimeType: 'image/jpeg' },
+    ]);
+    expect(result.structuredContent).toEqual({
+      file: { path: '/成员/张三/a.png' },
+    });
+    expect(client.getInstructions()).toContain('memory_search');
   });
 });

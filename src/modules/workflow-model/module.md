@@ -26,7 +26,7 @@
 - `WORKFLOW_MODEL_CATALOG` — 预设工作流目录：小红书图文 think / image，抖音 think / image / video / voice（同一类的各步骤共用一个节点） | keywords: 预设工作流目录, 节点登记, preset-workflow-catalog, node-registry
 - `WORKFLOW_RUNTIME_SUPPORT` — 各类型运行时能真正调用的提供商（文本排除 pixmax；生图增加 shuyan/shuyanai；生视频支持 pixmax、shuyan/shuyanai 与自建 MiniMax-H3 opensource-video；音色只支持阿里云百炼 dashscope），节点登记了 `runtimeProviders` 时再按节点收窄 | keywords: 运行时支持范围, 提供商兼容, runtime-support-matrix, provider-compatibility
 - `WorkflowNodeModelEntity` — 节点设置持久化实体（`workflow_node_models`） | keywords: 节点模型设置, 平台级配置, node-model-binding, platform-setting
-- `WorkflowNodeRuntime` — 节点调用时的提供商运行配置 | keywords: 节点运行配置, 提供商密钥, node-runtime, provider-credential
+- `WorkflowNodeRuntime` — 节点调用时的提供商运行配置（含提供商的生图质量 `imageQuality`） | keywords: 节点运行配置, 提供商密钥, node-runtime, provider-credential
 - `WorkflowProviderOption` — 不含密钥的提供商选项 | keywords: 提供商选项, 隐藏密钥, provider-option, hide-api-key
 - `WorkflowNodeView` — 节点定义 + 当前设置 + 默认回退 | keywords: 节点设置视图, 默认回退, node-setting-view, default-fallback
 - `WorkflowView` — 后台列表里的一条工作流 | keywords: 工作流设置视图, 节点列表, workflow-setting-view, node-list

@@ -34,6 +34,11 @@ export interface VideoEntity {
   note?: string;
   /** @description 所属分组 ID，null 表示未分组。 */
   groupId?: number | null;
+  /** @description 成片来自哪条脚本（抖音子选题 ID），选题绑定成片时由抖音工作台回写；普通上传为空。 */
+  topicId?: number;
+  topicPlatform?: 'douyin';
+  /** @description 回写时脚本的标题快照，脚本删了也能看出它来自哪条。 */
+  topicTitle?: string;
   createdAt: Date;
   updatedAt: Date;
 }

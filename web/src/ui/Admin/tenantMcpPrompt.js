@@ -1,5 +1,9 @@
+import { buildDriveUsageGuide } from '../Drive/drivePrompt.js';
+
+export { buildDriveUsageGuide };
+
 /**
- * @description 生成可交给 Muse 等 Agent 的 MCP 接入提示词，包含协议、授权工具说明和失败排查。
+ * @description 生成可交给 Muse、WorkBuddy、GPT、Claude 等 Agent 的 MCP 接入提示词，包含协议、两种鉴权方式（请求头 / 链接带密钥）、授权工具说明、团队记忆使用规范和失败排查。
  * @keyword-cn MCP接入提示词, 工具说明
  * @keyword-en mcp-connection-prompt, tool-description
  */
@@ -8,8 +12,11 @@ export function buildTenantMcpPrompt({
   secret,
   permissions = [],
   tools = [],
+  driveMember,
 }) {
   const authorization = `Bearer ${secret || '<YOUR_MCP_KEY>'}`;
+  const urlWithKey = `${url}?key=${secret || '<YOUR_MCP_KEY>'}`;
+  const hasDrive = permissions.some((name) => name.startsWith('memory_'));
   const allowedTools = permissions.map((name) => {
     const tool = tools.find((item) => item.name === name);
     return `- ${name}${tool?.title ? `（${tool.title}）` : ''}：${tool?.description || '具体用途和参数以 tools/list 返回的 description、inputSchema 为准。'}`;
@@ -21,6 +28,7 @@ export function buildTenantMcpPrompt({
     `- MCP 地址：${url}`,
     '- 传输协议：Streamable HTTP。',
     '- 鉴权方式：每次请求携带 Authorization: Bearer <完整MCP密钥>。',
+    `- 填不了请求头的客户端（如网页版 ChatGPT / Claude 的自定义连接器）：MCP 地址直接填 ${urlWithKey}，鉴权选「无」。这个链接本身就是密码，只填进自己的客户端，不要发到群里或公开页面。`,
     secret
       ? '- 下方配置已包含此连接的完整 MCP 密钥，只用于本连接的鉴权。'
       : '- 下方 <YOUR_MCP_KEY> 是占位符，请让我在客户端凭证设置中填入已保存的完整 MCP 密钥；不要把占位符当作有效密钥，也不要用密钥前缀代替。',
@@ -34,6 +42,15 @@ export function buildTenantMcpPrompt({
           'tenant-articles': { url, headers: { Authorization: authorization } },
         },
       },
+      null,
+      2,
+    ),
+    '```',
+    '',
+    '只能填一个地址的客户端用这个配置：',
+    '```json',
+    JSON.stringify(
+      { mcpServers: { 'tenant-articles': { url: urlWithKey } } },
       null,
       2,
     ),
@@ -61,6 +78,7 @@ export function buildTenantMcpPrompt({
           '- 当前未分配任何工具权限，认证成功也会返回 result.tools=[]；需要管理员为此密钥勾选工具权限后重新发现工具。',
         ]),
     '',
+    ...(hasDrive ? [buildDriveUsageGuide({ driveMember }), ''] : []),
     '业务使用说明：',
     '- 工具只能访问该密钥所属租户的数据。只调用 tools/list 实际返回的工具，不能通过修改 tenantId/userId 扩大权限。',
     '- “发布文章”表示存入文章库等待扫码发布，不表示已经发布到小红书。',

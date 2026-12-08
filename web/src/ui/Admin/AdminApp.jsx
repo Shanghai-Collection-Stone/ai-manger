@@ -15,6 +15,7 @@ import AliyunSettingPanel from './AliyunSettingPanel';
 import TenantJoinPanel from './TenantJoinPanel';
 import WorkflowModelPanel from './WorkflowModelPanel';
 import TenantMcpPanel from './TenantMcpPanel';
+import DrivePanel from './DrivePanel';
 import MemberCreditPanel from './MemberCreditPanel';
 
 const LazyMDEditor = React.lazy(() => import('@uiw/react-md-editor'));
@@ -361,6 +362,7 @@ const ALL_TABS = [
   { id: 'tenant_join', label: '入驻审批', adminOnly: true },
   { id: 'member_credits', label: '成员 Credit', adminOnly: true },
   { id: 'ops_reports', label: '运维上报', adminOnly: true },
+  { id: 'drive', label: '团队记忆', adminOnly: true },
   { id: 'tenant_mcp', label: 'MCP 接入', adminOnly: true },
   { id: 'aliyun_settings', label: '阿里云配置', platformOnly: true },
   { id: 'mail_settings', label: '发信邮箱', platformOnly: true },
@@ -576,6 +578,7 @@ const AdminApp = () => {
       isDefault: false,
       tokensPerCredit: '',
       fixedTokensPerCall: '',
+      imageQuality: 'medium',
     },
     tenant: {
       name: '',
@@ -2261,6 +2264,10 @@ const AdminApp = () => {
         forms.provider.fixedTokensPerCall !== ''
           ? Number(forms.provider.fixedTokensPerCall)
           : undefined,
+      imageQuality:
+        forms.provider.modelCategory === 'image'
+          ? forms.provider.imageQuality || 'medium'
+          : undefined,
     };
     if (editingProviderId) {
       const res = await adminApi.updateProvider(editingProviderId, payload);
@@ -3180,6 +3187,23 @@ const AdminApp = () => {
                   updateForm('provider', 'fixedTokensPerCall', e.target.value)
                 }
               />
+              {forms.provider.modelCategory === 'image' ? (
+                <label className="block text-xs text-slate-500">
+                  生图质量（目前只对 OpenAI gpt-image 生效，越高单张越贵）
+                  <select
+                    className="mt-1 w-full border rounded px-3 py-2 text-sm text-slate-900"
+                    value={forms.provider.imageQuality || 'medium'}
+                    onChange={(e) =>
+                      updateForm('provider', 'imageQuality', e.target.value)
+                    }
+                  >
+                    <option value="low">低（最便宜）</option>
+                    <option value="medium">中（默认）</option>
+                    <option value="high">高（最贵）</option>
+                    <option value="auto">自动（不传参数，同改前，常按高质量）</option>
+                  </select>
+                </label>
+              ) : null}
               <select
                 className="w-full border rounded px-3 py-2 text-sm"
                 value={forms.provider.enabled ? '1' : '0'}
@@ -3265,6 +3289,17 @@ const AdminApp = () => {
                           ? `每次固定 ${item.fixedTokensPerCall} Token`
                           : '按真实 Token'}
                       </div>
+                      {item.modelCategory === 'image' ? (
+                        <div className="text-xs text-slate-500">
+                          生图质量：
+                          {{
+                            low: '低',
+                            medium: '中',
+                            high: '高',
+                            auto: '自动',
+                          }[item.imageQuality] || '中（默认）'}
+                        </div>
+                      ) : null}
                       <div className="text-xs text-slate-500">
                         {item.isDefault
                           ? `${item.modelCategory === 'em' ? 'EM' : item.modelCategory === 'image' ? '生图' : item.modelCategory === 'video' ? '生视频' : item.modelCategory === 'audio' ? '音色' : '非EM'}默认`
@@ -3289,6 +3324,7 @@ const AdminApp = () => {
                               isDefault: Boolean(item.isDefault),
                               tokensPerCredit: item.tokensPerCredit || '',
                               fixedTokensPerCall: item.fixedTokensPerCall || '',
+                              imageQuality: item.imageQuality || 'medium',
                             },
                           }));
                         }}
@@ -5554,6 +5590,9 @@ const AdminApp = () => {
         {activeTab === 'tenant_mcp' ? (
           <TenantMcpPanel currentRole={currentRole} tenants={tenants} onNotice={setNotice} onError={setError} />
         ) : null}
+
+        {/* 团队记忆（原团队网盘：笔记、成员目录、标签、容量与用量管理） | @keyword-en team memory tab, team drive tab */}
+        {activeTab === 'drive' ? <DrivePanel currentRole={currentRole} tenants={tenants} /> : null}
 
         {/* 抖音预设人物（人设 / 音色 / AI 三视图形象图，供工作台按脚本选用） | @keyword-en douyin persona tab */}
         {activeTab === 'douyin_personas' ? (

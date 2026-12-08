@@ -3,6 +3,7 @@ import type {
   DouyinStoreVisitSegment,
   DouyinTopicEntity,
 } from '../entities/douyin-workbench.entity.js';
+import { DouyinVideoDirectorService } from './douyin-video-director.service.js';
 import { DouyinStoreVisitPipelineService } from './douyin-store-visit-pipeline.service.js';
 
 const scope = { tenantId: 'tenant-1', userId: 'user-1' };
@@ -147,10 +148,14 @@ function build(segments: DouyinStoreVisitSegment[]) {
       return { id: op.id, segmentId };
     }),
   };
+  const director = {
+    replanBeforeRestart: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new DouyinStoreVisitPipelineService(
     { collection: () => collection } as never,
     repository as never,
     storeVisit as never,
+    director as never,
   );
   /** 让某段的调用出片并绑定到分段。 */
   const complete = (segmentId: string) => {
@@ -162,7 +167,7 @@ function build(segments: DouyinStoreVisitSegment[]) {
     segment.videoId = 100 + ops.indexOf(op);
     segment.nativeAudio = true;
   };
-  return { service, topic, ops, repository, storeVisit, complete };
+  return { service, topic, ops, repository, storeVisit, director, complete };
 }
 
 const threeSegments = (): DouyinStoreVisitSegment[] => [
@@ -342,6 +347,16 @@ describe('探店 AI 导演流水线', () => {
     expect(storeVisit.startSingle).toHaveBeenCalledTimes(1);
   });
 
+  it('全部重新生成先清掉各段结果，再让 AI 导演按现在的规则重新规划；普通开始不重新规划', async () => {
+    const { service, director, complete } = build(threeSegments());
+    await service.start(5, scope);
+    expect(director.replanBeforeRestart).not.toHaveBeenCalled();
+    complete('a');
+    await service.pause(5, 'user', scope);
+    await service.start(5, scope, { restart: true });
+    expect(director.replanBeforeRestart).toHaveBeenCalledWith(5, scope);
+  });
+
   it('并发推进只提交一次；全部重新生成时还有段在跑就拒绝', async () => {
     const { service, storeVisit, complete } = build(threeSegments());
     await service.start(5, scope);
@@ -355,5 +370,55 @@ describe('探店 AI 导演流水线', () => {
     await expect(service.start(5, scope, { restart: true })).rejects.toThrow(
       ConflictException,
     );
+  });
+});
+
+describe('全部重新生成前的导演重新规划', () => {
+  it('先把规划置为规划中（流水线会等），再在后台强制重新规划；没有首帧时不动', async () => {
+    const topic = {
+      id: 5,
+      kind: 'child',
+      productionMode: 'store-visit',
+      storyboard: [],
+      videoDirection: {
+        status: 'ready',
+        fingerprint: 'old',
+        shots: {},
+        updatedAt: new Date(),
+      },
+      storeVisit: {
+        sceneImages: [{ type: 'image', id: 11, name: '前台', url: '/a.jpg' }],
+        segments: [{ id: 'a', lines: '开场', sceneImageId: 11 }],
+      },
+    };
+    const director = Object.create(
+      DouyinVideoDirectorService.prototype,
+    ) as DouyinVideoDirectorService;
+    const repository = {
+      get: jest.fn().mockResolvedValue(topic),
+      setVideoDirection: jest
+        .fn<
+          Promise<unknown>,
+          [number, { status: string; fingerprint: string }]
+        >()
+        .mockResolvedValue(topic),
+    };
+    const run = jest.fn().mockResolvedValue(null);
+    Object.assign(director, {
+      repository,
+      timers: new Map(),
+      run,
+    });
+    await director.replanBeforeRestart(5, scope);
+    expect(repository.setVideoDirection.mock.calls[0][1]).toMatchObject({
+      status: 'planning',
+    });
+    expect(repository.setVideoDirection.mock.calls[0][1].fingerprint).not.toBe(
+      'old',
+    );
+    expect(run).toHaveBeenCalledWith(5, scope, { force: true });
+    topic.storeVisit.segments = [];
+    await director.replanBeforeRestart(5, scope);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

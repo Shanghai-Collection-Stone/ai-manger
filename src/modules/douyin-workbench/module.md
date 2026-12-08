@@ -11,6 +11,9 @@ AI 抖音工作台（douyin-workbench）
 ## 文件清单 (File List)
 
 - `services/douyin-store-visit-autopilot.service.ts` — 持久化全流程 Agent 托管，原子认领、失败标识校验、AI 判定修复方式、同类错误只自动修复一次、不同类错误不占重试、失败分段续跑、心跳和成片完成判定；以已有素材为准改写配不上素材的段，尽量不需要客户介入。
+- `services/douyin-drama.ts` — 导演模式纯函数：项目、角色表、章节与流程图的规整与连线规则，AI 编剧写的场景排成流程图，流程图排成镜头（一句对白一段、保留实拍原声的场景整场一段），以及按说话人给每段换声音、人物与同框角色的叠加。
+- `services/douyin-drama.service.ts` — 导演模式服务：新建 / 保存项目（校验人物库角色、音色库音色，录音克隆只认项目里已有的）、给角色录音克隆音色、AI 编剧排大纲与写章节、打开空白章节、保存流程图、AI 画场景图、排成镜头。
+- `services/douyin-drama.spec.ts` — 流程图规整与连线、AI 剧本排成流程图、排成镜头与报错、按说话人叠加、同框换人是新的一场、分段保存收下说话人 / 同框 / 保留原声、角色表与章节规整测试。
 - `services/douyin-store-visit-autopilot.service.spec.ts` — 状态机逐步托管、草稿与出片目标隔离、AI 判定修复、同类错误单次修复、不同类错误继续修复、修复总上限、单段精确修改、用户手动继续、过期恢复拦截、保留成功分段、暂停续跑、跨进程防重与用户隔离测试。
 
 - `services/douyin-store-visit-lip-sync.ts` — 人物段视频型号出片后的对口型：可灵人脸识别与对口型地址、人脸解析、按出现时长挑主播与视觉比对提示、配音按出现时间切给选中的脸、跳过原因翻译与公开视图。
@@ -21,6 +24,9 @@ AI 抖音工作台（douyin-workbench）
 - `services/douyin-workbench-agent.service.spec.ts` — 编排服务落库内容、显式更新已有台词与托管补空白、出片前拦截、首帧补生成、换店与 DTO 校验测试。
 - `douyin-workbench.module.ts` — NestJS 模块入口与依赖装配（含分镜自动配图所需的 `GalleryModule`、按节点取模型的 `WorkflowModelModule`、成片落库所需的 `VideoLibraryModule`）。
 - `controller/douyin-workbench.controller.ts` — 抖音工作台鉴权 REST 接口。
+- `scene-templates/*.json` — 预设版式模板（配方）：一份文件一套版式，文件名即模板 ID；写法见同目录 `README.md`。`nest-cli.json` 把它们拷进 `dist`。
+- `services/douyin-video-scene-template.ts` — 预设版式模板：读文件与校验规整（`readSceneTemplate`、`loadSceneTemplates`，按修改时间缓存）、给 AI 的模板清单（`sceneTemplateCatalog`）、当前该用的模板（`activeSceneTemplate`）、配色与窗口（`templateColors`、`templateWindow`）和通用排版器（`layoutTemplateLayers`）。
+- `services/douyin-video-scene-template.spec.ts` — 配方校验与默认值、颜色写法、占位文字、自带模板全部可读、窗口规则、模板优先级、每份模板四种版式都排得出来，以及排版服务按模板排、用户锁定与模板缺失兜底测试。
 - `controller/douyin-workbench.dto.ts` — 选题、分镜、生成、发布和抓取输入校验。
 - `entities/douyin-workbench.entity.ts` — 选题、分镜、素材引用和直连调用实体。
 - `services/douyin-workbench-repository.service.ts` — MongoDB 母子选题、分镜和素材归属持久化。
@@ -36,7 +42,7 @@ AI 抖音工作台（douyin-workbench）
 - `services/douyin-segment-image.service.ts` — 统一流程「从脚本开始」的分段配图：按脚本从图库挑图（复用分镜选图）或逐段 AI 生图（延续上一段画面）。
 - `services/douyin-segment-image.service.spec.ts` — 分段配图单测：图库挑图模型挑 + 按相关度补、从门店开始拒绝、图库为空提示、逐段生图延续上一段并替换素材。
 - `services/douyin-operation.service.ts` — 整片 / 单镜头视频生成、发布、抓取与调用审计，按通道同步状态；列表与同步入口收敛过期客户端合成。
-- `services/douyin-shot-concat.service.ts` — 客户端合成协调，探店只交付生成的视频与字幕并保留原声；拒绝只有配音或旧替换音轨产出。
+- `services/douyin-shot-concat.service.ts` — 客户端合成协调，探店只交付生成的视频与字幕并保留原声；拒绝只有配音或旧替换音轨产出；不套模板的段带上对得上画面的贴纸层。
 - `services/douyin-shot-concat.service.spec.ts` — 合成领取、全段原生声画与旧产出拒绝、生成并发保护、结果回报及过期收敛回归。
 - `services/douyin-video-wait.ts` — 排队估时纯函数：实测耗时中位数、按通道模拟等待、把前方任务归并成人数。
 - `services/douyin-video-wait.spec.ts` — 实测耗时、等待随进度缩短、多通道、超时兜底与人数统计回归。
@@ -54,10 +60,14 @@ AI 抖音工作台（douyin-workbench）
 - `services/douyin-store-visit-pipeline.service.spec.ts` — 流水线单测：一次只提交一段、巡检按选题租户用户推进、暂停后在跑段跑完不接下一段、失败转暂停带原因且继续后重试、生成期间被改过不算失败、提交被拦下转暂停、导演规划中等待与超时、全部出完置完成并自动拼接、重做清掉续段并让已完成的导演回到生成中、暂停中重做不开跑、并发推进只提交一次。
 - `services/douyin-store-visit-voice-anchor.spec.ts` — 音色锚点单测：音色标识与锚点作废、统一音色模式只先生成第 1 段且其余新镜头等锚点段、还没锚点时第 1 段不用百炼合成参考且只出干净人声、不开时照旧逐段排队、已有锚点时各段并行并拿锚点作参考音频、等锚点的续段取声音前不认领、锚点 WAV 时长校验与去重。
 - `services/douyin-video-storage.service.ts` — 成片落库：本地合成文件或供应商临时地址存进视频库（OSS 优先，未配置时落 `public/uploads` 或登记外链），另存探店配音与克隆用的临时录音。
-- `services/douyin-video-template.ts` — 版式模板纯函数：画布与窗口比例、窗口像素计算、规划 JSON 解析与文案整理、读图规划 / 模板改图提示词（只在实拍图上排版）、绿块识别抠窗、首帧拼封面、首帧按窗口比例裁切、H3 提示词里的比例说法与生效比例判断。
-- `services/douyin-video-template.service.ts` — 逐段素材适配、模板与接缝小装饰出图、完整首帧预览和模板管理。
+- `services/douyin-video-template.ts` — 版式模板纯函数：画布与窗口比例、窗口像素计算（横图用满宽的上下模板窗口）、规划 JSON 解析与文案整理、读图规划 / 模板改图提示词（只在实拍图上排版）、绿块识别抠窗、首帧拼封面、首帧按窗口比例裁切、H3 提示词里的比例说法与生效比例判断。
+- `services/douyin-video-template.service.ts` — 逐段素材适配、模板与接缝小装饰出图、完整首帧预览和模板管理；不套模板的段在后台补 AI 贴纸层（纯文生图绿底贴纸 → 抠绿拆块校验 → 摆进导演给的空角落），同设计同素材的旧贴纸层沿用。
+- `services/douyin-video-sticker.ts` — 贴纸层纯函数：贴纸设计解析与兜底、配色提取、贴纸层指纹、绿底贴纸纸张提示词、抠绿拆块与校验、按角落排版（底部让开字幕）、贴纸预览。
+- `services/douyin-video-sticker.spec.ts` — 贴纸设计清理、兜底花字、配色与指纹、提示词、抠绿拆块、画成整张场景的拒绝、角落分配与透明贴纸层像素单测。
+- `services/douyin-video-landscape-template.spec.ts` — 横图套上下模板：横图判断、满宽窗口、导演判不套时横图段强制套并兜底标题、导演提示标出横图、横图模板图绿色窗口满宽。
+- `services/douyin-video-template-sticker.spec.ts` — 不套模板也有贴纸：导演贴纸设计解析、整条不套时记下各段设计、旧贴纸层沿用、后台补贴纸只画不套模板的段、关掉模板后补画、纸张不能用时重画一次、合成只挂对得上画面的贴纸层。
 - `services/douyin-video-template.service.spec.ts` — 模板只在实拍图上编辑的单测：探店用实拍场景图不用合成人物首帧、没有实拍图不调生图、分镜取第一个配图镜头、模型不能改图时的提示。
-- `services/douyin-video-director.ts` — AI 导演出片前规划的纯函数：列出各段首帧与画面标识、首帧指纹、系统提示与用户消息、解析模板与各段运动设计、取仍然有效的运动设计、中英文运动描述。
+- `services/douyin-video-director.ts` — AI 导演出片前规划的纯函数：列出各段首帧与画面标识、首帧指纹、系统提示与用户消息（每段都给贴纸设计，横图段标出来必须套上下模板）、横图段强制套模板、解析模板与各段运动设计、取仍然有效的运动设计（探店段不论从门店还是从脚本开始都收进原图）、中英文运动描述。
 - `services/douyin-video-edit.ts` — AI 剪辑（出片后）的纯函数：剪辑系统提示、每段说明（人声区间、台词估时、是否接续）、剪辑点避开人声、解析并夹取剪辑方案。
 - `services/douyin-video-director.service.ts` — 出片前逐段规划模板、运镜和切换。复用视觉模型生成手选照片或视频封面的素材说明。
 - `services/douyin-pixmax-video.service.ts` — PixMax 生视频通道：分镜 / 整片提示词、提交任务、后台轮询、成片转存视频库并回填。
@@ -80,7 +90,16 @@ AI 抖音工作台（douyin-workbench）
 
 ## 函数清单 (Function List)
 
-- `DouyinWorkbenchController.constructor(repository,childTopics,generationJobs,operations,shotImages,shotConcat,storeVisit,spots,planner,videoTemplates,director,pipeline,segmentImages,unify,autopilot)` — 注入选题、脚本、素材、导演和全流程 Agent 托管业务服务 | keywords: 工作台入口依赖, 托管接口依赖, workbench-entry-dependencies, autopilot-api-dependencies
+- `DouyinWorkbenchController.constructor(repository,childTopics,generationJobs,operations,shotImages,shotConcat,storeVisit,spots,planner,videoTemplates,director,pipeline,segmentImages,unify,autopilot,drama)` — 注入选题、脚本、素材、导演、全流程 Agent 托管和导演模式业务服务 | keywords: 工作台入口依赖, 托管接口依赖, workbench-entry-dependencies, autopilot-api-dependencies
+- `DouyinWorkbenchController.rejectDramaChapter(topicId,scope)` — 导演模式的章节不让 AI 重写脚本、重拆台词、重配画面或换讲述人物（会冲掉流程图排出的镜头和说话人），要改回导演台 | keywords: 拦截导演章节重写, 保护流程图镜头, reject-drama-rewrite, protect-drama-shots
+- `normalizeDramaProject(input,existing)` / `normalizeDramaCast(input)` / `normalizeDramaChapters(input,existing)` — 规整导演项目、角色表（名字必填、ID 不合法或重复换新、实拍片段去重）与章节（编号按位置，子选题 ID 只沿用已有章节的） | keywords: 规整导演项目, 角色表, 章节大纲, normalize-drama-project, cast-list, chapter-outline
+- `normalizeDramaGraph(input,castIds?)` — 服务端规整流程图：只留认得的节点，连线按场景接场景 / 人物连场景 / 素材连场景的规则，同框与素材上限，冲突的顺序线丢弃，说话人与人物节点只认角色表里的 | keywords: 规整流程图, 连线规则, normalize-drama-graph, edge-rules
+- `buildDramaChapterGraph({scenes,cast,previous})` — 把 AI 编剧写的几场戏排成流程图：说话的人自动进同框，原图里的素材按场次位置接回 | keywords: AI剧本排流程图, 素材接回, screenplay-to-graph, keep-materials
+- `dramaGraphToSegments({graph,cast})` — 流程图排成镜头：按顺序线走场景，一句对白一段（带说话人、同框、念法），实拍场景按台词时长往后切，保留原声的实拍整场一段（最长 30 秒）；没画面、出镜角色没形象、没对白、超过 8 段或 8 份素材时返回原因 | keywords: 排成镜头, 一句一段, graph-to-segments, one-line-per-shot
+- `dramaSegmentSetting(setting,segment)` / `dramaSegmentTopic(topic,segment)` / `dramaSegmentLead(setting,segment)` / `dramaSegmentCompanions(setting,segment)` — 导演模式按段叠加：声音取说话人的（旁白用这一章的），人物与正脸取主角（说话人在画面里就是他，否则第一个同框角色），其余同框角色作为合影参考 | keywords: 按说话人叠加, 同框角色, per-speaker-overlay, ensemble-cast
+- `DouyinDramaService.arrange(topicId,scope)` — 排成镜头：解析角色（人物库正脸、外貌与声线兜底音色）、按图库 / 视频库真实记录取素材地址，写进这一章的分段、脚本与角色快照；出片中拒绝 | keywords: 导演排成镜头, 角色快照, arrange-drama, cast-snapshot
+- `DouyinDramaService.writeOutline(motherId,input,scope)` / `writeChapter(motherId,chapterId,input,scope)` — AI 编剧排大纲（一章一条 30～60 秒短视频，新大纲更短时已写的章节留在最后）与写一章（1～4 场、全章最多 8 句，按前几章进展续写） | keywords: AI编剧大纲, AI编剧写章节, screenwriter-outline, screenwriter-chapter
+- `DouyinStoreVisitAutopilotService.runDramaStep(topic,scope)` — 导演模式章节的托管：不写脚本、不拆台词、不换人物，只确认镜头排好、每段有画面、每个说话的人和旁白有声音，齐了交给逐段出片，缺什么停下说明去哪补 | keywords: 导演模式托管, 章节自动出片, drama-autopilot, chapter-auto-film
 
 - `describeStoreVisitVoice(setting)` — 从定制提示词或音色库特征提取全片统一的声音描述 | keywords: 探店音色描述, 原生声音, store-visit-voice-description, native-sound
 - `matchesStoreVisitRequest(topic, segment, request)` — 比对分段任务的素材、台词与声音快照，首段额外比对开场参考图，供排队、续段及成片绑定使用 | keywords: 分段快照校验, 数据库空值兼容, segment-request-match, mongo-null-compatibility
@@ -155,7 +174,7 @@ AI 抖音工作台（douyin-workbench）
 - `materialSetting()` — 带视频素材开场、照片本机缓推与一段 AI 画面的探店设置测试数据 | keywords: 探店素材测试数据, 本机素材段, store-visit-material-fixture, local-segment-fixture
 - `buildService(storeVisit)` — 构造本机素材生成测试服务：保留真实分段校验、排队与扣费逻辑，替换数据库、存储、百炼与数眼网络 | keywords: 本机素材测试服务, 探店服务替身, local-material-test-service, store-visit-service-double
 - `buildWriter(responses)` — 构造只替换 LLM 的写台词测试服务 | keywords: 写台词测试服务, LLM替身, lines-writer-test-service, llm-double
-- `DouyinChildTopicGenerationService.constructor(agentService,adminService,personas,repository,workflowModels,knowledge)` — 初始化脚本与探店台词生成依赖 | keywords: 初始化脚本生成, 生成依赖, init-script-generation, generation-dependencies
+- `DouyinChildTopicGenerationService.constructor(agentService,adminService,personas,repository,workflowModels,knowledge,preferences?)` — 初始化脚本与探店台词生成依赖；`preferences` 是 [team-memory](../team-memory/module.md) 的 `MemoryPreferenceService`（`@Optional()`），生成子选题脚本时把成员本人的「脚本选择」+「编辑习惯」偏好笔记拼成 `<member_preferences>` 段放在引用知识之后（成员关了按偏好出稿或没有偏好笔记时为空） | keywords: 初始化脚本生成, 生成依赖, init-script-generation, generation-dependencies
 
 - `ReportDouyinConcatResultDto()` — 校验进度、完成视频 ID 或失败说明 | keywords: 合成结果参数, 客户端回报, concat-result-dto, client-report
 - `DouyinConcatClip()` — 声明交给客户端合成的一段：镜号（探店为段号）、视频库 ID、下载地址与兜底时长；探店分段另带配音地址与字幕，客户端以配音时长为准定格补齐或截断并烧字幕；本机素材段的视频素材带入点 `start`，照片段带 `kind=image` 与运镜 `motion`（没有视频库 ID） | keywords: 合成片段, 分镜视频地址, 画外音片段, concat-clip, shot-video-url, voiceover-clip
@@ -164,8 +183,69 @@ AI 抖音工作台（douyin-workbench）
 - `DouyinShotConcatService.constructor(db,repository,music)` — 初始化客户端合成集合、仓储与音乐仓储 | keywords: 初始化合成服务, 合成仓储, init-concat-service, concat-repository
 - `DouyinConcatMusic` — 交给客户端混音的曲目、地址与音量 | keywords: 合成背景音乐, 混音参数, concat-music, mix-input
 - `DouyinShotConcatService.resolveMusic(topic,scope)` — 解析选中的音乐，曲目已删除时不拦合成并标记缺失 | keywords: 解析合成音乐, 曲目缺失降级, resolve-concat-music, missing-track-fallback
+- `DouyinShotConcatService.ensureAutoMusic(topicOrId,scope)` — 用户没自己选过背景音乐时按 AI 导演定的风格（`videoDirection.music`）自动配一首（`source=ai`），AI 选的仍合适就不换；导演规划完和每次拼接前各调一次 | keywords: 自动配背景音乐, 按风格配乐, auto-background-music, mood-based-music
+- `douyin-video-kit.ts` — 素材包排版（取代逐段 AI 出模板图与逐段 AI 贴纸）：整条视频一张绿底素材图（2 个空白横幅 + 6 个主题贴纸，不写字），相邻 2～3 段一组沿用同一组搭配；第 1 段横幅排全片标题、之后各段排卖点（`sticker.text`），文字用 `public/fonts/cover-cjk.ttf` 在本地排；横图段出 1080×1920 上下模板（渐变底、窗口透明），竖图段出满屏透明叠加层 | keywords: 素材包排版, 标题卖点叠加层, material-kit-layout, caption-overlay
+- `readKitPlan(raw,fallbackTheme?)` / `kitKey(plan)` — 读导演给的素材包设计（风格、三色、贴纸题材）与设计指纹 | keywords: 读取素材包设计, 素材包指纹, read-kit-plan, kit-key
+- `buildKitSheetPrompt(plan)` / `classifyKitPieces(pieces)` — 素材图提示词；把抠绿拆出的块分成横幅底框与贴纸 | keywords: 素材包提示词, 素材块分类, kit-sheet-prompt, classify-kit-pieces
+- `kitGroupOf(index,count)` / `pickGroupStickers(total,group,count?)` — 段分组（5 段内两段一组，否则三段一组）与每组轮换的贴纸 | keywords: 素材分组, 轮换搭配, kit-group, rotate-combination
+- `renderKitText(input)` / `resolveKitFont()` — 本地排描边粗体中文（sharp 文字 + 项目字体） | keywords: 本地排字, 中文字体, render-kit-text, kit-font
+- `composeKitLayer(input)` / `kitLayerKey(input)` — 合成一段的叠加层（`bands` 上下模板 / `overlay` 满屏叠加）与复用指纹 | keywords: 合成素材叠加层, 叠加层指纹, compose-kit-layer, layer-key
+- `DouyinVideoTemplateService.applyKitLayout(topic,template,scope,plans?,kitPlan?)` — AI 导演规划完与用户改标题时用素材包给各段排版；素材、版式、文字、组号没变的段沿用 | keywords: 素材包排版流程, 逐段叠加层, apply-kit-layout, segment-overlays
+- `DouyinVideoTemplateService.ensureKit(topic,plan,scope)` — 设计没变沿用素材图，否则 AI 画一张（最多两次），画不出来时只用本地横幅 | keywords: 准备素材包, 素材图生成, ensure-material-kit, kit-sheet-generation
+- `DOUYIN_DIRECTOR_MAX_TOKENS` — AI 导演单次回复的输出上限（12000）。MiniMax 走 Anthropic 兼容协议时 LangChain 默认只给 2048，8 段逐段规划的 JSON 被截断后整份解析不出（2026-11-30 起镜头规划一直为空、标题卖点全是兜底）；回复解析不出 JSON 时重试一次并记日志 | keywords: 导演输出上限, 防截断, director-max-tokens, avoid-truncation
+- `douyin-video-decor.ts` / `decoratedFirstFrame(topic,segmentId)` — 素材画进画面：用素材包排好的整张图（横图上下模板 `coverUrl`、竖图满屏叠加 `stickerCoverUrl`）当这段的首帧交给自建 H3，由视频模型让横幅、文字和贴纸连画面一起动起来；只在首帧图生视频（没有参考图、参考声音、视频参考、开场素材、接尾帧）时用，提交时在 `request.decorated` 记排版指纹（接尾帧的段记 `continued`） | keywords: 带素材首帧, 素材画进画面, decorated-first-frame, baked-in-decorations
+- `buildStoreVisitH3Prompt` 补充：`decorated` 时机位完全固定（`STORE_VISIT_H3_DECOR_CAMERA_RULE`），加 `describeStoreVisitDecor` 要求横幅中文一字不改、素材留在原位，由模型自己决定怎么动；动作只取导演写的画面动态 | keywords: 素材首帧提示词, 固定机位, decorated-h3-prompt, locked-off-camera
+- `DouyinShotConcatService.decoratedVideoIds(topicId,videoIds)` — 找出用带素材首帧生成的分段视频（产出它的调用记录标了 `request.decorated`），合成时这些段不再叠模板和贴纸 | keywords: 带素材的分段视频, 不重复叠层, decorated-segment-videos, skip-overlay
+- 素材包第 3 版（2026-12-02）：素材图提示词不指定颜色，配色从画好的素材图里取（`paletteFromSheet`）；拆块不往外扩（`keyStickerSheet(..., { grow: 1 })`），横幅要宽高比 ≥ 1.7、填充率 ≥ 45%、不占满图宽（几个贴纸并成的一长条不算）；浅色横幅配深色字；上下模板背景用本段照片放大模糊压暗 | keywords: 素材包第三版, 模糊照片背景, kit-v3, blurred-backdrop
+- 字幕卡（图 2 那种「照片 + 手写大字」，文字介绍后淡出）：`buildLetteringPrompt` / `groupLetteringLines` / `composeTitleCard` 与 `DouyinVideoTemplateService.ensureLettering`——整条视频一张 GPT 手写大字图（片头标题 + 每组第一段卖点），按行拆开叠到各段带素材首帧上存成 `cardUrl`；画不出来时用本地字体排字 | keywords: 字幕卡, 手写大字, title-card, lettering
+- `insertTitleCards(topic,clips)` / `DOUYIN_TITLE_CARD_SECONDS` — 合成时在片头与每组第一段前插字幕卡图片段（推近 1.8 秒），`buildPlannedEdit` 让字幕卡 0.5 秒叠化进本段（字像是慢慢淡出），接尾帧拍的段不插 | keywords: 插入字幕卡, 文字介绍淡出, insert-title-cards, text-intro-fade
+- `fetchOpensourceVideoMedia` 补充：网络层面连不上时再试两次（带素材首帧要从 CDN 下载，2026-12-02 第 2 段因一次 fetch failed 提交失败） | keywords: 素材下载重试, fetch-retry
+- 分镜素材与动效（2026-12-02）：导演每段给 `effects`（`readShotEffects`）——`decor` 素材画进首帧（baked）还是拼接时叠加（overlay）、`intro` 字幕卡文字、`outro` 段尾金句、`motion` 叠加贴纸动效（pop / float / sway / fall / spin）、`fx` AI 动效素材；写在 `videoDirection.shots[段].effects` | keywords: 分镜动效, 导演素材规划, shot-effects, director-effects
+- `composeKitLayerParts` / `letteringArt` — 叠加层拆成不带贴纸的底层（`baseUrl`）、完整层与单独摆放的贴纸；叠加的段贴纸存成动画层（`variant.layers`，中心点 + 宽度占比 + 时间段 + 动效），金句在段尾弹出 | keywords: 拆分叠加层, 贴纸动画层, kit-layer-parts, motion-layers
+- `DouyinVideoFxService.fill(topicId,scope)` / `fxKeyOf` / `buildFxPrompt` — AI 动效素材：导演点名的特效登记在 `videoTemplate.kit.fx`，后台用自建 MiniMax-H3 文生视频在绿底上生成 3 秒小片段，轮询、下载存视频库；导演规划完触发，不挡出片 | keywords: AI动效素材, 绿底特效, ai-fx-clips, green-screen-fx
+- `attachMotionLayers(topic,clips)` — 合成时给各段挂动画层：叠加段的贴纸动效（只在叠着同一张模板或贴纸层时）、段尾金句、已生成好的 AI 动效素材（抠绿铺满）；模板与贴纸层带上 `baseUrl` 给能叠动画层的外壳 | keywords: 挂动画层, 贴纸动效与特效, attach-motion-layers
+- 版式场景（2026-12-02，探店成片改版）：用户看了样片定下「杂志 / 杂志转满屏 / 多宫格」三种版式按段搭配，配音讲解全程保留，停掉 AI 素材图、手写字、光效和「素材画进首帧」——
+  - `douyin-video-scene.ts`：读导演给的版式（`readScenePlan`）、兜底版式（`fallbackScenePlan`）、宫格陪衬段（`pickGridPartners`）、杂志窗口（`sceneWindow`）、宫格格子（`gridPanels`）、照片取主色（`sceneAccent`）、Noto Sans SC 排字（`renderSceneText` / `renderSceneTag` / `renderSceneCaption` / `renderPanelLabel`、`layoutSceneLayers`）、交给客户端的场景（`toConcatScene`）；字体在 `public/fonts/NotoSansSC-*.otf`（SIL OFL 1.1，见 `FONTS-NOTICE.md`）；
+  - `DouyinVideoSceneService.apply / ensure`：导演规划完按版式排好文字图层存到 `topic.videoScenes`（排版指纹没变的段沿用），合成前缺了或过期就补排；
+  - 导演：探店用 `DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM`，每段给 `scene`（layout、两行 title、caption、label、宫格 partners）和顶层 `brand`；分镜仍用旧提示词与模板；
+  - 合成：`prepare` 里探店有场景时每段带 `clip.scene`、`template: null`，不叠贴纸、动画层、字幕卡，转场用 `buildSceneEdit`（白页上推 0.45 秒，接续段硬切）；客户端外壳要声明 `scenes`；
+  - `decoratedFirstFrame` 对探店一律返回 undefined（视频模型按原图出片） | keywords: 版式场景, 杂志满屏宫格, video-scenes, magazine-grid-layout
+- 版式场景第 2 版（2026-12-02）：
+  - 风格：整条统一一套（`DOUYIN_SCENE_STYLES`：white 白底粗黑 / brand 主色底 / overlay 标题压图 / cinema 电影感 / film 胶片相纸），导演按门店气质挑（顶层 `style`）。用户在工作台手动换（`PUT topics/:id/video-scenes/style` → `DouyinVideoSceneService.setStyle`，记 `styleSource: 'user'`），之后导演重新规划不再覆盖。
+  - 版式：新增 `full-magazine`（先满屏再切进杂志页）和 `full`（整段满屏）。互切的段，导演可以用 `scene.cut` 指定从第几句切，客户端按字幕找到那句开口时硬切。
+  - 人物讲解段（`shot: 'presenter'`）一律 `full`，左下角出镜人标签取绑定人物的名字（`探店 · 人名`），4 秒后淡出。
+  - 每套风格的窗口、底色、窗口遮挡色、字幕色调与位置、转场见 `sceneWindow` / `sceneColors` / `DOUYIN_SCENE_STYLE_SPECS` / `sceneSubtitleBottom`。转场：白底类上推、电影感黑场、胶片叠化。
+  - 字体：电影感用思源宋体，胶片相纸用霞鹜文楷，都放在 `public/fonts`（OFL）。
+  - 底图（胶片相纸的模糊照片底与相纸、主色底的白边）是 `phase: 'back'` 图层，垫在视频下面。 | keywords: 版式风格, 满屏转杂志, 出镜满屏, scene-styles, full-magazine, presenter-full
+- 版式场景第 3 版（2026-12-04）：用户给了三张 vlog 封面参考图，新增三套风格（排版规则版本不变，旧风格不重排）——
+  - `vlog` 大字 Vlog：画面整段满屏，上方压暗渐变 + 马善政毛笔大标题（同色描边加粗、墨点）+ 字距拉开的英文小字（`scene.en`，导演写，缺省 `STORE VISIT  NO.NN`）+ 半透明 VLOG 大字 + 带定位针的小字。杂志类版式不出窗口，`DouyinVideoScene.concatLayout = 'full'`，`toConcatScene` 交给客户端的版式是 `full`，标题整组都是 `phase: 'full'` 图层，按 `vlogTiming` 出现与收起（杂志转满屏 3 秒后上移收起、换章节小字；满屏转杂志 2 秒后进来）；段卡片上仍显示导演定的版式。宫格垫本段照片的模糊底。
+  - `scrapbook` 手帐拼贴：主色色相的浅色点格纸、拍立得（白色相纸 + 斜垫互补色纸，`scrapbookBackdrop`，`phase: 'back'`）、两角和纸胶带、站酷快乐体描边大标题、店名贴纸、定位针小字贴纸、星星闪光；横图最矮裁到 5:4，相纸在标题下方竖向居中。
+  - `pop` 活力涂鸦：按主色色相挑亮色做边框底（`scenePalette`）、深色粗描边窗口（从标题下方铺到字幕上方）、站酷庆科黄油体描边胖字标题斜压窗口上沿、店名贴纸与段号徽章、对话气泡写小字、手绘小太阳、闪光和角落斜纹。
+  - 手绘元素都用 SVG 画（`douyin-video-scene-doodles.ts`），描边字 `renderOutlinedText`、贴纸标签 `renderSticker`；黄油体和马善政没有「·」，排字前换成「•」。
+  - 字体：`MaShanZheng-Regular.ttf`、`ZCOOLKuaiLe-Regular.ttf`、`ZCOOLQingKeHuangYou-Regular.ttf`（OFL，见 `public/fonts/FONTS-NOTICE.md`），缺了分别退回楷体、粗黑体。
+  - 导演提示词加了三套风格的适用场景和 `scene.en`；用户消息带上脚本的叙事风格（`directorNarrative`），电影叙事优先 cinema / vlog，Vlog 日记优先 vlog / scrapbook / pop。 | keywords: 大字Vlog, 手帐拼贴, 活力涂鸦, vlog-style, scrapbook-style, pop-style
+- 预设版式模板（2026-12-04）：分镜模式（现在是统一流程的「从脚本开始」）的版式可以用本地文件描述，不改代码——
+  - 模板是 `scene-templates/*.json` 里的配方：底色与纸纹（方格 / 点格 / 横线 / 照片模糊底）、照片窗口（左右留白、离标题多远、按比例铺或铺满、横图最扁比例、相纸边与下沿、斜垫的纸）、标题（字体、字号上限、位置、行距、居中、描边、硬投影、倾斜、错位、荧光笔底色）、杂志页文字元素（纯文字 / 贴纸 / 定位针贴纸 / 对话气泡，文字里写 `{brand}` `{no}` `{label}` `{caption}` `{en}` 占位，按锚点（四角或边的中点）+ 对齐 + 偏移摆）、装饰（闪光、星星、太阳、胶带、定位针、波浪线、颜料点、斜纹、爱心、圆点、细线、大字）、满屏章节标签、出镜人标签与宫格标签，以及气质描述、适合题材、标题口吻提示、最接近的内置风格、字幕色调与转场。读的时候数字夹到安全范围、颜色只认合法写法，写坏的文件跳过。
+  - 自带 16 套：`cream-journal` 奶油手帐、`city-magazine` 城市画报、`night-neon` 夜色霓虹、`picnic-green` 草地野餐、`bold-poster` 撞色海报、`vintage-newspaper` 复古报纸、`film-diary` 胶片日记、`chinese-red` 国潮红金、`black-gold` 黑金质感、`tech-hud` 科技取景框、`retro-vhs` 复古录像带、`comic-pop` 漫画分镜、`travel-postcard` 旅行明信片、`chalk-menu` 黑板菜单、`summer-soda` 夏日汽水、`japanese-minimal` 日系留白。
+  - 锚点除了四角，还有画布、窗口上下边中点与相纸下沿中点（`canvas-top-center`、`window-bottom-center`、`card-bottom-center` 等），居中排版的店名、图注靠它们居中。模板 `colors` 里的名字不能与内置颜色词（`ink` 等）重名，重名的不生效。
+  - 写脚本时挑模板（探店两种起点都挑）：
+    - 批量生成候选：`productionMode=store-visit` 时 `planScripts` 把模板清单（`sceneTemplateCatalog`）交给模型，每条脚本在 `template` 填一个气质明显合适的模板 ID（没有就空；从门店开始按门店品类与氛围挑，从脚本开始按题材挑），不在清单里的按没挑处理；候选带 `sceneTemplate`，保存时写进 `storeVisit.sceneTemplate`。
+    - 工作区「AI 写脚本」与托管写脚本：`DouyinStoreVisitPlannerService.writeScript` 在这条脚本还没有模板、也还没排过版（没有 `videoScenes`）时，把清单放进提示词，模型在 JSON 的 `template` 里挑；挑中的用 `adoptStoreVisitSceneTemplate` 记到 `storeVisit.sceneTemplate`（条件写入，别处先定了就不写），结果带回 `sceneTemplate`。已有模板的重写脚本不再挑。
+  - 出片排版：`DouyinVideoSceneService.apply` 按「用户手动选的 > 用户锁定的上次结果 > 上次用的 > 写脚本时 AI 挑的」取模板，取到且文件还在就用 `layoutTemplateLayers` / `templateWindow` / `templateColors` 排，导演给的风格不用；`videoScenes` 记 `template`、模板的 `transition` 与最接近的内置风格 `style`。排版指纹带模板内容指纹，改了文件下次排版就重排。模板文件不在了按内置风格排。
+  - 导演：`buildDirectorBrief` 收到已定的模板（`activeSceneTemplate`）时写明模板名、气质与标题口吻，不再建议挑风格。
+  - 手动换：`GET scene-templates` 列出模板；`PUT topics/:id/video-scenes/style` 可传 `template`（以模板为准）或 `style`，手动换成内置风格后不再用任何模板。剪辑转场先看 `videoScenes.transition`。 | keywords: 预设版式模板, 版式配方, 分镜模式模板, scene-template, layout-recipe
+- 简约优雅版（2026-12-02，排版规则第 5 版）：用户嫌成片像「80 年代 P 视频」，素材和剪辑改成简约优雅——
+  - 素材图只画白色细线描小装饰（3 行 2 列，每格一个物件，`buildKitSheetPrompt`），不再画卡通贴纸和横幅底框，不画影视动漫 IP；拆块按格子归并（`assignKitCells`，细笔画用 `keyStickerSheet(..., { minShare })` 保住），`kitKey` 升到 `v3`；
+  - 文字全在本地排：白字加字距、柔和投影（`renderKitText`、`withSoftShadow`），下面一条点缀色短细线，上面一个线描装饰；横图上下模板整组靠近视频窗口，背景是照片重度模糊压暗，不再撒光点；竖图满屏排在导演看图给的第一个空角落（`corners[0]`，靠左 / 右对齐，底部抬到字幕上方），不压人脸；
+  - 每段配哪个装饰由导演按内容点名（`effects.icon`，`pickKitOrnaments`），没点名按组轮换；
+  - 段尾金句放在视频窗口下沿和字幕之间（`kitQuoteBox`），竖图放下三分之一；手写字提示词改成纯白简约手写、不加描边投影（`DOUYIN_LETTERING_VERSION` = 2），投影本地加；
+  - AI 光效改成黑底（`buildFxPrompt`），登记时 `background: 'black'`，合成按亮度抠（`key: 'luma'`、`opacity: 0.75`），旧的绿底素材重新生成；只许轻柔光影；
+  - 导演提示词加「审美总纲」；转场只认 `DOUYIN_ELEGANT_TRANSITIONS`（叠化、溶解、短暂黑场、柔和推移、硬切），其余按叠化，旧规划合成时同样处理；没规划时同组叠化 0.4 秒、换组黑场 0.5 秒；动效 fall / spin 按 float；配额 `DOUYIN_EFFECT_LIMITS`（字幕卡 3、金句 2、光效 1 种最多 2 段，`limitShotEffects`）；
+  - 带素材首帧的 H3 提示词（`describeStoreVisitDecor`）只要轻柔优雅的动效，不弹跳旋转 | keywords: 简约优雅素材, 线描装饰, 黑底光效, minimal-elegant-kit, line-art-ornaments, luma-fx
+- `buildPlannedEdit(topic,clips)` 补充：导演没规划或规划过期的接口按素材分组补转场（同组 fade 0.3 秒、换组 slideleft 0.4 秒），接续拍的段仍硬切；`DOUYIN_EDIT_TRANSITIONS` 扩到擦除、滑动、平滑推移、圆形展开收拢、推近、径向等 xfade 转场 | keywords: 默认转场, 分组转场, default-transitions, group-transitions
+- `DouyinWorkbenchRepositoryService.setAutoBackgroundMusic(id,setting,scope)` — 只在没有音乐设置或之前也是 AI 选的时写入自动配乐，不覆盖用户选择 | keywords: 写入自动配乐, 不覆盖用户选择, set-auto-background-music, keep-user-choice
 - `verifyConcatMusic()` — 回归合成带音乐、没选音乐与曲目被删 | keywords: 合成背景音乐回归, 曲目缺失降级, concat-music-regression, missing-track-fallback
-- `DouyinShotConcatService.prepare(topicId,scope,options?)` — 校验就绪状态并返回有序片段、适用的版式与背景音乐，第 1 段启用开场素材流程时直接拼竖屏成片 | keywords: 准备客户端合成, 合成前校验, prepare-client-concat, concat-precheck
+- `DouyinShotConcatService.prepare(topicId,scope,options?)` — 校验就绪状态并返回有序片段、适用的版式与背景音乐，第 1 段启用开场素材流程时直接拼竖屏成片；同脚本有 2 分钟没回报的运行中合成时接手而不是冲突 | keywords: 准备客户端合成, 合成前校验, prepare-client-concat, concat-precheck
 - `DouyinShotConcatService.report(operationId,report,scope)` — 更新进度、失败原因或完成后绑定成片 | keywords: 回报合成结果, 设为当前整片, report-concat-result, bind-merged-video
 - `DouyinShotConcatService.attachEditPlan(operationId,topicId,plan,scope)` — 把 AI 剪辑方案记到本人进行中的客户端合成记录 `request.editPlan`，记录不存在报错 | keywords: 记录剪辑方案, 合成记录留痕, attach-edit-plan, concat-trace
 - `DouyinOperationService.constructor(db,repository,billing,workflowModels,pixmaxVideos,shuyanVideos,opensourceVideos,storeVisit,shotConcat,videoQueue)` — 初始化调用集合与视频依赖 | keywords: 初始化调用服务, 视频服务依赖, init-operation-service, video-service-dependencies
@@ -186,7 +266,17 @@ AI 抖音工作台（douyin-workbench）
 - `CreateDouyinMotherTopicDto()` — 校验人工母选题创建参数（标题、制作模式与可选引用知识 `knowledgeIds`，最多 10 条） | keywords: 新建抖音母题, 人工母题, create-douyin-mother, manual-mother-topic
 - `GenerateDouyinChildrenDto()` — 校验 AI 子选题的可选生成要求、本轮统一的出镜人物与风格，以及这批脚本的制作方式 `productionMode`（`storyboard` / `store-visit`，缺省分镜）与统一流程的起点 `start`（`store` / `script`） | keywords: 生成抖音子题, 平台提示词, 脚本制作方式, generate-douyin-children, platform-ai-prompt, script-production-mode
 - `UpdateDouyinTopicDto()` — 校验选题、母题引用知识（空数组清空）、出镜人物（0 表示取消）、风格（空串表示取消）、参考图及完整分镜更新 | keywords: 更新抖音选题, 保存分镜, update-douyin-topic, save-storyboard
-- `DOUYIN_SCRIPT_STYLES` — 脚本风格登记表：生活随拍 / 电影质感 / 干净商业 / 纪实街头 / 高饱和潮流 / 温暖治愈，每项含口播调性 `tone` 与画面质感 `visual` | keywords: 脚本风格, 画面质感风格, script-style, visual-style
+- `DOUYIN_SCRIPT_STYLES` — 脚本风格登记表：生活随拍 / 电影质感 / 干净商业 / 纪实街头 / 高饱和潮流 / 温暖治愈 / 电影叙事 / Vlog 日记，每项含口播调性 `tone` 与画面质感 `visual`；电影叙事、Vlog 日记另有探店的叙事结构 `narrative`、画外音口吻 `speaker` 与配套版式风格 `sceneStyles` | keywords: 脚本风格, 画面质感风格, script-style, visual-style
+- `readSceneTemplate(raw,id)` — 校验并规整一份模板配方，缺名字或描述、ID 不合规时返回 null | keywords: 校验模板配方, 规整配方, read-scene-template, normalize-recipe
+- `loadSceneTemplates()` / `loadSceneTemplatesWithErrors(dir?)` — 读 `scene-templates/*.json`（下划线开头的不算），按修改时间缓存，写坏的文件记进 `errors` | keywords: 读预设模板, 模板缓存, load-scene-templates, template-cache
+- `findSceneTemplate(id?)` / `activeSceneTemplate(topic)` — 按 ID 找模板；这条脚本现在该用哪份模板（用户手动选的优先，换成内置风格就没有；否则上次用的，再是写脚本时 AI 挑的） | keywords: 查预设模板, 当前预设模板, find-scene-template, active-scene-template
+- `sceneTemplateCatalog(templates)` — 给 AI 看的模板清单，每行「ID｜名字｜适合：题材｜描述」 | keywords: 模板清单提示词, AI挑模板, template-catalog-prompt, ai-template-pick
+- `resolveTemplateColor(ref,template,accent)` / `templateColors(template,accent)` — 颜色写法换成实际颜色；模板的页面底色、窗口遮挡色与字幕色调 | keywords: 解析模板颜色, 模板页面颜色, resolve-template-color, template-colors
+- `templateWindow(template,ratio,titleLines)` — 模板的杂志窗口：标题块下方、按比例铺或铺满、横图最扁到 `maxRatio`、让出相纸边与下沿、可竖向居中 | keywords: 模板窗口, 照片窗口, template-window, photo-window
+- `fillTemplateText(pattern,words)` — 文字元素填占位，用到小字 / 英文 / 出镜人而这段没有时返回空串 | keywords: 填占位文字, 空内容不排, fill-placeholders, skip-empty
+- `layoutTemplateLayers(template,input)` — 按模板排一段场景的图层（杂志页、满屏章节标签、出镜人标签、宫格），输出与 `layoutSceneLayers` 相同 | keywords: 按模板排版, 通用排版器, layout-template-layers, recipe-renderer
+- `DouyinVideoSceneService.setStyle(topicId,{style?,template?},scope)` / `listTemplates()` — 用户手动换内置风格或预设模板（锁住，导演不再改）；列出可选模板 | keywords: 换风格, 换预设模板, set-scene-style, switch-template
+- `scriptNarrativeOf(key?)` — 读一种脚本风格的叙事写法（只有电影叙事、Vlog 日记有）：探店创作脚本、逐段台词和批量子选题都用它换掉默认的「开场报店名、逐段卖点、结尾下单」讲法 | keywords: 脚本叙事写法, 电影叙事, Vlog日记, script-narrative, narrative-structure
 - `normalizeScriptStyle(input?)` — 规整脚本风格，未登记回退为不指定 | keywords: 规整脚本风格, 默认不指定风格, normalize-script-style, default-no-style
 - `normalizeReferenceImages(input?,max=4)` — 规整脚本参考图：只留图片、去重、默认最多 4 张 | keywords: 规整脚本参考图, 参考图去重, normalize-reference-images, reference-dedupe
 - `normalizeStoreVisitSceneImages(input?)` — 规整探店场景图：沿用图库引用规整（去重、最多 8 张），另保留每张的说明（500 字）与标签（去空去重、最多 10 个、每个 30 字） | keywords: 规整探店场景图, 场景说明标签, normalize-store-visit-scenes, scene-description-tags
@@ -227,7 +317,7 @@ AI 抖音工作台（douyin-workbench）
 - `ZDouyinScriptPlan` — 规划候选脚本的结构化输出（标题 + 切入角度，3-12 条） | keywords: 脚本规划结构, LLM自主数量, script-plan-schema, llm-decided-count
 - `ZDouyinScriptBody` — 单条口播正文的结构化输出 | keywords: 口播正文结构, 结构化输出, script-body-schema, structured-output
 - `buildScriptLlm(scope)` — 按节点 `script` 构造带计费回调的模型，规划与各条写稿共用 | keywords: 构造脚本模型, 节点指定模型, build-script-llm, per-node-model
-- `planScripts(llm,brief,takenTitles,storeVisit?)` — 一次结构化输出规划全部标题与角度（探店 3-6 条，角度写这家店的看点；从脚本开始按通用短视频规划），去掉与已有题目或本轮重复的标题 | keywords: 规划候选脚本, 标题去重, plan-script-drafts, title-deduplication
+- `planScripts(llm,brief,takenTitles,storeVisit?,templates?)` — 一次结构化输出规划全部标题与角度（探店 3-6 条，角度写这家店的看点；从脚本开始按通用短视频规划），去掉与已有题目或本轮重复的标题；给了预设模板清单时每条顺带挑一个明显合适的（从门店开始看门店品类与氛围） | keywords: 规划候选脚本, 标题去重, plan-script-drafts, title-deduplication
 - `writeScript(llm,brief,item,siblings,storeVisit?,scriptFirst?)` — 按标题与角度写一条口播正文（探店写创作脚本正文，`scriptFirst` 写不按探店的短视频创作脚本正文），太短或报错重试一次；两次太短返回 null，第二次仍报错则抛出 | keywords: 写候选脚本正文, 失败重试, write-script-draft, retry-once
 - `runWithConcurrency(list,limit,worker)` — 以固定并发数跑完一组异步任务 | keywords: 限流并发执行, 并发写脚本, bounded-concurrency, parallel-script-writing
 - `recommendPrompt(parentId,scope)` — 根据完整上下文推荐可编辑的生成要求 | keywords: 推荐抖音子题提示, 母题上下文, recommend-douyin-child-prompt, mother-topic-context
@@ -589,7 +679,7 @@ AI 抖音工作台（douyin-workbench）
 - `DOUYIN_DIRECTOR_SYSTEM` — 出片前逐段设计可选模板、小装饰、运镜与转场，原素材保持完整 | keywords: 导演系统提示, 读图规划, director-system-prompt, vision-layout-plan
 - `buildDirectorBrief(input)` — 导演用户消息：制作方式、选题、脚本、门店名、补充要求与每张图对应第几段（用途、时长、画面、场景、台词） | keywords: 导演用户消息, 分段看图说明, director-brief, shot-frame-brief
 - `cleanDirectionText(value,max,english)` — 清理并截断运动描述，英文字段含中文整段丢弃 | keywords: 运动描述清理, 英文校验, clean-direction-text, english-only-check
-- `parseDirectorPlan(text,frames,clampCamera?)` — 按首帧序号解析逐段模板与相邻转场，绑定当前和下一段素材标识；探店运镜收进原图 | keywords: 解析导演规划, 运动设计校验, parse-director-plan, direction-validation
+- `parseDirectorPlan(text,frames,clampCamera?)` — 按首帧序号解析逐段模板与相邻转场，绑定当前和下一段素材标识；探店运镜收进原图；顶层 `music` 解析成背景音乐风格 | keywords: 解析导演规划, 运动设计校验, parse-director-plan, direction-validation
 - `freshShotDirection(topic,key)` — 只有按当前首帧设计（`sourceKey` 一致）的运动设计才返回，画面换了返回 undefined；从门店开始的探店段运镜经 `keepCameraInFrame` 收进原图（旧规划也生效），从脚本开始的不收 | keywords: 有效运动设计, 画面一致校验, fresh-shot-direction, source-key-check
 - `keepCameraInFrame(direction,kind)` — 探店运镜收进原图：运镜不是固定机位 / 缓慢推近，或带平移、摇、拉远、后退、环绕、跟拍、升降等往图外走的说法时，换成默认运镜（人物段固定机位，实景段缓慢推近主体），画面动态不动 | keywords: 运镜收进原图, 禁止往外运镜, keep-camera-in-frame, no-outward-camera
 - `describeDirectionEn(direction?)` — 运动设计的英文（运镜; 画面动态），给自建 H3 时间轴 | keywords: 英文运动描述, H3时间轴动作, direction-english, h3-timeline-action
@@ -615,6 +705,7 @@ AI 抖音工作台（douyin-workbench）
 - `DouyinVideoStorageService.publishImage(url,scope)` — 把首帧图（图库站内图片或 Base64）传到 OSS 的 `poster` 场景换公网地址，已是 http(s) 原样返回；给只认公网地址的万相用，没配 OSS 抛 `DOUYIN_PUBLIC_STORAGE_MISSING` | keywords: 首帧图转公网地址, 图片传OSS, publish-frame-image, image-to-oss
 - `DouyinVideoStorageService.hasPublicStorage()` — 存储能否给外部服务公网访问，只有配了 OSS 才能把录音交给百炼克隆 | keywords: 公网存储可用, OSS已配置, public-storage-available, oss-configured
 - `DOUYIN_SHOT_CONCAT_STALE_MS()` — 合成记录 30 分钟无进度判中断 | keywords: 合成中断判定, 静默超时, concat-stale-threshold, silent-timeout
+- `DOUYIN_SHOT_CONCAT_SILENT_MS()` — 客户端 20 秒一次心跳；运行中的合成 2 分钟没回报时，再次发起合成直接接手（旧记录收成中断） | keywords: 合成接手阈值, 心跳静默, concat-takeover-threshold, heartbeat-silence
 - `DOUYIN_RUNNING_OPERATION_STATUSES()` — 生成中状态值，与前端一致，自动合成据此等待仍在生成的分镜 | keywords: 生成中状态, 自动合成等待, running-operation-statuses, auto-concat-wait
 - `DouyinShotConcatService()` — 协调客户端合成与自动合成认领 | keywords: 分镜视频合成, 客户端合成, 自动合成, shot-video-concat, client-side-merge, auto-concat
 - `DouyinShotConcatService.settleStale()` — 将三十分钟未回报的客户端合成标为失败，供列表刷新、同步与领取入口调用 | keywords: 收敛中断合成, 僵尸记录, settle-stale-concat, zombie-operation
@@ -827,7 +918,7 @@ AI 抖音工作台（douyin-workbench）
 - `DouyinStoreVisitPlannerService()` — 探店脚本先行：先生成具体创作脚本正文并定人物音色，正文编辑确认后单独生成台词，再配实拍场景；各生成结果由前端应用保存 | keywords: 探店脚本先行, 引用知识自检, 按脚本配场景, store-visit-script-first, knowledge-review, script-scene-match
 - `DouyinStoreVisitPlannerService.constructor(repository,spots,personas,workflowModels,agentService,knowledge,candidates,director)` — 注入选题、门店点位、人物、知识、模型、图库候选与素材识别依赖 | keywords: 初始化编排服务, 编排依赖, init-planner-service, planner-dependencies
 - `DouyinStoreVisitPlannerService.recommend(topicId,options,scope)` — AI 替用户挑人物与音色（脚本页切到出镜或点「让 AI 挑」时用）：要出镜时从有形象图的预设人物里挑最搭这条脚本的一个，再从音色库挑一个音色（选了人物时跟人物性别与气质走），并写一句可直接用的声音描述（音色库不可用时前端改用它）。模型失败时按规则兜底，不阻断流程 | keywords: AI推荐人物音色, 编排推荐, ai-recommend-persona-voice, plan-recommendation
-- `DouyinStoreVisitPlannerService.writeScript(topicId,input,scope)` — 默认只写创作方案并沿用用户的人物音色，未指定就保留未指定；从门店开始先询问门店、从脚本开始不问门店；只有显式 keepCast=false 才推荐人物音色 | keywords: AI写探店脚本, 按自检意见改, write-store-visit-script, revise-by-review
+- `DouyinStoreVisitPlannerService.writeScript(topicId,input,scope)` — 默认只写创作方案并沿用用户的人物音色，未指定就保留未指定；从门店开始先询问门店、从脚本开始不问门店；只有显式 keepCast=false 才推荐人物音色；还没定版式模板也没排过版时顺带挑预设模板，挑中的记到脚本上并带回 `sceneTemplate` | keywords: AI写探店脚本, 按自检意见改, write-store-visit-script, revise-by-review
 - `DouyinStoreVisitPlannerService.askStore(context,prompt,scope)` — 门店未确定时按选题、候选脚本、创作脚本、客户需求、引用知识与本租户门店提出确认问题，并按 `isStoreVisitStoreDetermined` 给出 `confident`（是否已被脚本或需求确定）；本方法不选店也不建店，失败回退为明确询问 | keywords: AI询问门店, 门店确认建议, ask-store-identity, store-confirmation-suggestion
 - `DouyinStoreVisitPlannerService.reviewScript(topicId,scope)` — 对照引用知识自检已保存的脚本（用户手改后重新自检用），只列出问题不改 | keywords: 自检探店脚本, 对照引用知识, review-store-visit-script, knowledge-check
 - `DouyinStoreVisitPlannerService.diagnoseAutopilotFailure(topic,input,scope)` — 托管失败时让 AI 看错误原因和这条视频的内容，从本步骤可选动作里判定重做哪一块；台词短不算问题，模型调用失败时退回原样重试 | keywords: AI判定托管修复, 失败原因分析, diagnose-autopilot-failure, failure-reason-analysis
@@ -872,6 +963,7 @@ AI 抖音工作台（douyin-workbench）
 - `storeVisitRuntimeNeedsVoiceAnchor(runtime,setting)` — 判断这个视频节点出片时要不要音色锚点：自建 H3 配百炼音色时每段都按同一音色直接合成，用不到锚点；自建 H3 配 Qwen3 和支持参考音频的云端模型才要 | keywords: 音色锚点需求, 百炼免锚点, voice-anchor-requirement, cosyvoice-skip-anchor
 - `DOUYIN_VOICE_ANCHOR_MAX_BYTES` — 音色锚点录音上限 5MB（12 秒左右的单声道 WAV 远小于它） | keywords: 锚点录音上限, 参考音频大小, voice-anchor-size-limit, reference-audio-size
 - `DouyinStoreVisitService.saveVoiceAnchor(topicId,input,file,scope)` — 保存音色锚点：桌面端从某一段（统一音色模式的第 1 段）出片视频里取出的 WAV 声音（2～15 秒），后面各段都拿它作参考音频；同一段同一个视频已经存过且音色没换就直接返回，几个续段同时上传不会重复写 | keywords: 保存音色锚点, 第一段声音, save-voice-anchor, first-segment-voice
+- `DouyinWorkbenchRepositoryService.adoptStoreVisitSceneTemplate(id,templateId,scope)` — 记下 AI 写脚本时挑的预设版式模板，只在这条探店脚本还没有模板、也还没排过版式场景时写，返回是否写入 | keywords: 记录AI挑的模板, 不覆盖已定模板, adopt-scene-template, keep-decided-template
 - `DouyinWorkbenchRepositoryService.saveStoreVisitVoiceAnchor(id,anchor,scope)` — 写入探店音色锚点（第 1 段出片后取出的声音），后面各段用它作参考音频 | keywords: 保存音色锚点, 统一音色, save-voice-anchor, unified-voice
 - `GenerateDouyinStoreVisitVideoDto()` — 校验探店生成：`voiceAnchor` 为真时第 1 段先出片，其余段等桌面端取出它的声音作参考音色；`onlyMissing` 为真时只补没出片的段（单段重做不读它） | keywords: 探店生成参数, 统一音色开关, store-visit-generate-dto, voice-anchor-flag
 - `StartDouyinStoreVisitPipelineDto` — 校验开始 AI 导演出片：`voiceAnchor` 为真时以第 1 段的声音统一音色；`restart` 为真时清掉各段结果全部重新生成 | keywords: 导演出片参数, 全部重新生成开关, director-pipeline-start-dto, restart-flag
@@ -2218,3 +2310,11 @@ AI 抖音工作台（douyin-workbench）
 **前方人数与动态等待**：调用列表给排队中的任务补 `wait`（前面其他人的人数、自己的任务数、任务总数、预计等待秒数）。同一个人的多段只算一人，查不到归属的任务各算一人，不外发用户 ID。等待时间按通道模拟：各通道从正在跑任务的剩余时间起步，前面的任务依次排到最早空出的通道，所以排队位置不变时也会随时间缩短。单任务耗时取该模型最近 20 条完成记录的中位数（至少 3 条，不含对口型段），样本不足时按 3 分钟。
 
 **成片背景音乐**：脚本的 `backgroundMusic` 只存曲目 ID、音量与改动时间，保存时校验当前用户能用这首曲目。`prepare` 重新解析真实地址交给桌面端混音，曲目已被删除时不拦合成（托管流程不能卡住），返回 `musicMissing` 让客户端提示。曲库与上传见 [douyin-music 模块](../douyin-music/module.md)。
+
+**导演模式（专业工具：自己写剧情、定角色、拉流程图）**：导演项目是一个带 `drama` 的母选题（主题、剧情、画面风格、角色表、章节大纲），一章就是一条短视频，对应一个子选题（`productionMode=store-visit`、`storeVisit.start=drama`），复用探店的出片工作区、AI 导演流水线与拼接。接口：`POST dramas` 新建，`PUT dramas/:id` 保存（没传的字段不改；角色的人物库角色和音色库音色按真实数据校验，录音克隆音色只认项目里已有的，前端不能伪造），`POST dramas/:id/cast/:castId/voice` 上传录音给角色克隆音色（旧的克隆没别人用、也不在任何章节快照里才删），`POST dramas/:id/outline` AI 编剧排大纲，`POST dramas/:id/chapters/:chapterId/write` AI 编剧写这一章，`.../open` 从空白流程图自己写，`PUT topics/:id/drama/graph` 保存流程图（服务端按同一套连线规则规整），`POST topics/:id/drama/scene-image` AI 画场景（不画人物，画好作为素材节点连到这场戏），`POST topics/:id/drama/arrange` 排成镜头。
+
+流程图有三种节点：场景（标题、场景、画面动作、逐句对白 `{speaker, text, delivery}`、是否保留实拍原声）、人物（角色表里的一个角色）、素材（图库图片或视频库实拍）；连线是场景接场景（先后）、人物连场景（同框，一场最多 3 人）、素材连场景（图片最多 3 张或 1 段实拍）。排成镜头时一句对白一段：图片场景有人出镜就 `shot=presenter`、`visualSource=generated`，首帧以说话的主角为底图、合进场景图和其他同框角色（附加图上限 3 张），换了同框角色就是新的一场、不共享首帧；实拍场景直接用实拍、按每句时长往后切；勾了保留原声的实拍场景整场一段（`keepAudio`、`clipSeconds` 不超过 30），不配音、合成时保留原声并用 `length` 截断。每段出片时声音换成说话人的（录音克隆 / 音色库 / 声音描述；人物库角色没配时按人物声线挑），旁白用这一章自己的音色；导演模式不用第 1 段的声音锚点统一音色。`storeVisitStart` 对导演模式返回 `script`，现有按脚本先行的分支不用改；要区分时用 `isDramaStart`。
+
+导演模式的章节由流程图决定镜头和说话人：控制器拒绝对它 AI 写脚本、拆 / 更新台词、按场景配图和推荐讲述人物（`rejectDramaChapter`），托管走 `runDramaStep` 不重写任何内容；台词文字、画面和旁白音色仍可在出片工作区微调。
+
+**行为埋点与来源补齐**：经 [behavior](../behavior/module.md) 记录（注入可选）。`DouyinGenerationJobService`：候选脚本生成完成记 `douyin.script.drafts`（原稿），`confirmDrafts` 记 `douyin.script.confirm`（挑中的键、标题 / 正文是否改过、没选的），`discardDrafts` 记 `douyin.script.discard`；两者多了 `channel` 参数，AI 调用（`DouyinWorkbenchAgentService`）传 `mcp`。从候选挑进来的子选题新增 `sourceJobId` / `sourceDraftKey`，能对回原稿。`DouyinWorkbenchRepositoryService.update` 新增第 5 个参数 `{ track: 'web' | 'mcp' }`：界面 `PATCH topics/:id` 与 AI 改选题时传，改了标题 / 脚本 / 探店台词 / 分镜口播就记 `douyin.script.edit`（30 分钟内合并）；系统内部的保存不传、不记。任何出片方式绑上新的 `generatedVideoId` 时记 `douyin.video.saved`（脚本 ↔ 成片配对，带上一条成片），并把选题回写到视频库记录（`topicId` / `topicPlatform` / `topicTitle`）。`remove` 删除后记 `douyin.topic.delete`（标题与连带删除的脚本）。

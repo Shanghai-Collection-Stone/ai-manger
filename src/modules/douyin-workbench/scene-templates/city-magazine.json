@@ -1,0 +1,35 @@
+{
+  "name": "城市画报",
+  "description": "米色纸面上的杂志排版：细线刊头、宋体大标题、英文副标与刊号，照片规整铺宽，图下一行宋体说明，克制、高级、有格调",
+  "suits": ["城市漫游", "展览", "书店", "餐厅", "酒店", "设计", "品牌故事", "人物"],
+  "scriptHint": "标题像杂志栏目标题，凝练、有画面感，可以用短句或对仗；小字像图注，一句客观描述",
+  "order": 20,
+  "base": "white",
+  "tone": "dark",
+  "transition": { "type": "fade", "duration": 0.5 },
+  "colors": { "paper": "#F3EFE7", "charcoal": "#1B1A17", "red": "#B8322A" },
+  "background": { "color": "paper", "pattern": "none" },
+  "window": { "side": 64, "gap": 132, "bottom": 1440, "fit": "fit", "maxRatio": 1.5, "center": false },
+  "title": { "font": "serif", "max": 124, "top": 236, "step": 140, "side": 64, "align": "left", "fill": "charcoal", "spacing": 0.06 },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "bold", "size": 26, "color": "charcoal", "spacing": 0.32,
+      "at": "canvas-top-left", "dx": 64, "dy": 92, "delay": 0 },
+    { "kind": "text", "text": "ISSUE {no}", "font": "bold", "size": 24, "color": "red", "spacing": 0.3,
+      "at": "canvas-top-right", "dx": -64, "dy": 94, "delay": 0.1 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 24, "color": "charcoal", "alpha": 0.72, "spacing": 0.36,
+      "at": "title-below", "dx": 2, "dy": 22, "delay": 0.4 },
+    { "kind": "text", "text": "{caption}", "font": "serif", "size": 32, "color": "charcoal", "spacing": 0.06, "maxWidth": 820,
+      "at": "window-bottom-left", "align": "top-left", "dx": 0, "dy": 30, "delay": 0.7, "enter": "rise" },
+    { "kind": "text", "text": "{label}", "font": "medium", "size": 22, "color": "red", "spacing": 0.2,
+      "at": "window-bottom-right", "align": "top-right", "dx": 0, "dy": 36, "delay": 0.8 }
+  ],
+  "decorations": [
+    { "kind": "line", "size": 952, "height": 3, "color": "charcoal", "at": "canvas-top-left", "dx": 64, "dy": 150, "delay": 0 },
+    { "kind": "line", "size": 952, "height": 1, "color": "charcoal", "alpha": 0.5, "at": "canvas-top-left", "dx": 64, "dy": 160, "delay": 0 },
+    { "kind": "circle", "size": 14, "color": "red", "at": "window-bottom-left", "align": "top-left", "dx": -24, "dy": 44, "delay": 0.7 }
+  ],
+  "tag": { "kind": "sticker", "text": "{brand} · {no}", "font": "bold", "size": 24, "color": "paper", "fill": "charcoal", "radius": 0, "spacing": 0.2,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "bold", "size": 30, "color": "charcoal", "fill": "paper", "radius": 0 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "bold", "size": 22, "color": "paper", "fill": "charcoal", "radius": 0 }
+}

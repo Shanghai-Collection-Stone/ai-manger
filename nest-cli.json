@@ -8,6 +8,10 @@
       {
         "include": "modules/super-claw/proto/*.proto",
         "watchAssets": true
+      },
+      {
+        "include": "modules/douyin-workbench/scene-templates/*.json",
+        "watchAssets": true
       }
     ]
   }

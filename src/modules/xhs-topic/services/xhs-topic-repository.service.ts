@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Collection, Db, Document, Filter } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { normalizeKnowledgeIds } from '../../knowledge/services/knowledge-ids.js';
@@ -18,6 +18,8 @@ import {
 import type { XhsCleanupRule } from '../entities/xhs-topic-cleanup-settings.entity.js';
 import { addRetentionDays } from '../xhs-topic-retention.constants.js';
 import { XhsTopicCleanupSettingsService } from './xhs-topic-cleanup-settings.service.js';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
+import { clipBehaviorText } from '../../behavior/behavior.constants.js';
 
 /**
  * @description 手动添加笔记链接时独立子选题使用的题目类型，数据监控行副标题会展示它。
@@ -40,6 +42,7 @@ export class XhsTopicRepositoryService {
   constructor(
     @Inject('DS_MONGO_DB') db: Db,
     private readonly cleanupSettings: XhsTopicCleanupSettingsService,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.topics = db.collection<XhsTopicEntity>('xhs_topics');
     this.articles = db.collection('articles');
@@ -404,6 +407,26 @@ export class XhsTopicRepositoryService {
     if (input.kind === 'child' && input.parentId) {
       await this.touchParentLastActive(input.parentId, now, scope);
     }
+    // 挑了哪几项：和同一 sourceTodoId 的 xhs.topic.candidates 对照就知道没选哪几项；没有来源的是用户自己写的题
+    void this.behavior?.record({
+      actor: scope,
+      type: 'xhs.topic.accept',
+      subject: input.sourceTodoId
+        ? `xhs-todo:${input.sourceTodoId}`
+        : `xhs-topic:${input.parentId ?? 'root'}`,
+      data: {
+        kind: input.kind,
+        parentId: input.parentId,
+        sourceTodoId: input.sourceTodoId,
+        manual: !input.sourceTodoId,
+        accepted: documents.map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          topicType: doc.topicType,
+          articleStyle: doc.articleStyle,
+        })),
+      },
+    });
     return documents;
   }
 
@@ -545,6 +568,17 @@ export class XhsTopicRepositoryService {
       { $set: { article, updatedAt: article.updatedAt } },
       { returnDocument: 'after' },
     );
+    if (updated) {
+      // 编辑习惯：同一篇 30 分钟内的连续保存并成一条，保留改之前的样子
+      void this.behavior?.recordEdit({
+        actor: scope,
+        type: 'xhs.article.edit',
+        subject: `xhs-topic:${id}`,
+        data: { topicId: id, topicTitle: topic.title },
+        before: articleEditSnapshot(topic.article),
+        after: articleEditSnapshot(article),
+      });
+    }
     if (updated?.parentId) {
       await this.touchParentLastActive(
         updated.parentId,
@@ -1223,4 +1257,23 @@ export class XhsTopicRepositoryService {
       updatedAt: entity.updatedAt.toISOString(),
     };
   }
+}
+
+/**
+ * @description 文章编辑快照：标题、正文、标签、配图张数与手改过的画板数；只动画板素材位置这类改动快照不变，不算一次编辑。
+ * @keyword-cn 文章编辑快照
+ * @keyword-en article-edit-snapshot
+ */
+function articleEditSnapshot(
+  article: XhsTopicArticle,
+): Record<string, unknown> {
+  return {
+    title: article.title ?? '',
+    body: clipBehaviorText(article.body, 6000),
+    tags: [...(article.tags ?? [])],
+    imageCount: article.images?.length ?? 0,
+    editedBoards: (article.canvasBoards ?? []).filter(
+      (board) => board.kind === 'edited',
+    ).length,
+  };
 }

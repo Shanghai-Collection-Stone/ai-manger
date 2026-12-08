@@ -73,15 +73,49 @@ function PermissionPicker({ tools, selected, onChange, disabled }) {
   );
 }
 
+/**
+ * @description 密钥的团队记忆身份说明：谁生成用谁的，管理员密钥就是创建人本人(管理员身份可写所有成员目录)；
+ *   旧版指定过别人的密钥标出来，可一键改回创建人。
+ * @keyword-cn 团队记忆身份说明, 网盘身份说明
+ * @keyword-en drive-identity-line
+ */
+function DriveIdentityLine({ item, members, busy, onReset }) {
+  const nameOf = (id) =>
+    members.find((member) => member.id === id)?.displayName;
+  const legacy = item.driveMemberId && item.driveMemberId !== item.createdBy;
+  if (legacy)
+    return (
+      <p className="mt-1 text-xs text-amber-700">
+        团队记忆身份是旧版指定的「{nameOf(item.driveMemberId) || '已停用成员'}」，不是创建人「
+        {nameOf(item.createdBy) || '平台管理员'}」：bot 写的笔记会记在对方名下。{' '}
+        <button
+          disabled={busy}
+          onClick={onReset}
+          className="text-blue-600 underline"
+        >
+          改回创建人
+        </button>
+        ；要让 bot 用某位成员的身份，请让他在「团队记忆 → 接入 AI」里自己生成链接。
+      </p>
+    );
+  return (
+    <p className="mt-1 text-xs text-slate-500">
+      团队记忆身份：创建人「{nameOf(item.createdBy) || '平台管理员'}」（管理员身份，memory_ 工具可写所有成员的目录）
+    </p>
+  );
+}
+
 /** @keyword-en mcp-key-editor, key-management */
 function KeyEditor({
   item,
   tools,
+  members,
   busy,
   onSave,
   onDelete,
   onCopyPrompt,
   onCopySecret,
+  onCopyUrlWithKey,
   onRotate,
 }) {
   const [permissions, setPermissions] = useState(item.permissions);
@@ -98,6 +132,15 @@ function KeyEditor({
           ? ` · 到期 ${new Date(item.expiresAt).toLocaleString()}`
           : ''}
       </div>
+      {item.permissions.some((name) => name.startsWith('memory_')) ||
+      item.driveMemberId ? (
+        <DriveIdentityLine
+          item={item}
+          members={members}
+          busy={busy}
+          onReset={() => onSave(item.id, { driveMemberId: null })}
+        />
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
         <code className="break-all select-all">
           {item.secret ||
@@ -116,6 +159,14 @@ function KeyEditor({
           className="text-blue-600"
         >
           复制接入提示词（含密钥）
+        </button>
+        <button
+          disabled={busy || !item.secret}
+          onClick={onCopyUrlWithKey}
+          className="text-blue-600"
+          title="给填不了请求头的客户端用：链接本身就是密码，不要外传"
+        >
+          复制带密钥的链接
         </button>
       </div>
       <details className="mt-3">
@@ -209,6 +260,7 @@ function KeyEditor({
 function EndpointEditor({
   endpoint,
   tools,
+  members,
   busy,
   mutate,
   onSecret,
@@ -236,6 +288,9 @@ function EndpointEditor({
         secret: result.secret,
         url,
         permissions: result.key.permissions,
+        driveMember: members.find(
+          (member) => member.id === result.key.createdBy,
+        ),
       });
       setKeyName('');
       setPermissions([]);
@@ -297,6 +352,7 @@ function EndpointEditor({
             key={`${item.id}-${item.name}-${JSON.stringify(item.permissions)}-${item.expiresAt}`}
             item={item}
             tools={tools}
+            members={members}
             busy={busy}
             onSave={(id, data) => mutate(`${path}/keys/${id}`, 'PATCH', data)}
             onDelete={(id) => mutate(`${path}/keys/${id}`, 'DELETE')}
@@ -305,10 +361,20 @@ function EndpointEditor({
                 url,
                 secret: item.secret,
                 permissions: item.permissions,
+                driveMember: members.find(
+                  (member) =>
+                    member.id === (item.driveMemberId || item.createdBy),
+                ),
               })
             }
             onCopySecret={() =>
               onCopyPrompt({ secretOnly: true, secret: item.secret })
+            }
+            onCopyUrlWithKey={() =>
+              onCopyPrompt({
+                urlOnly: true,
+                text: `${url}?key=${item.secret}`,
+              })
             }
             onRotate={() => mutate(`${path}/keys/${item.id}/rotate`, 'POST')}
           />
@@ -340,7 +406,8 @@ function EndpointEditor({
           </label>
         </div>
         <p className="text-xs text-slate-500">
-          勾选允许此密钥使用的工具。新密钥默认没有权限。
+          勾选允许此密钥使用的工具。新密钥默认没有权限。谁生成用谁的：这把密钥以你本人身份操作（memory_ 工具可写所有成员的目录）；
+          要让 bot 以某位成员的身份用团队记忆，请让他在「团队记忆 → 接入 AI」里自己生成链接。
         </p>
         <PermissionPicker
           tools={tools}
@@ -367,7 +434,12 @@ export default function TenantMcpPanel({
   onError,
 }) {
   const [tenantId, setTenantId] = useState('');
-  const [data, setData] = useState({ endpoints: [], tools: [] });
+  const [data, setData] = useState({
+    endpoints: [],
+    tools: [],
+    members: [],
+    personal: null,
+  });
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -383,7 +455,7 @@ export default function TenantMcpPanel({
   useEffect(() => {
     let active = true;
     setSecret(null);
-    setData({ endpoints: [], tools: [] });
+    setData({ endpoints: [], tools: [], members: [], personal: null });
     if (!ready) return undefined;
     setLoading(true);
     adminApi
@@ -418,6 +490,9 @@ export default function TenantMcpPanel({
           secret: result.secret,
           url: data.endpoints.find((item) => path.includes(item.id))?.url || '',
           permissions: result.key.permissions,
+          driveMember: (data.members || []).find(
+            (member) => member.id === result.key.createdBy,
+          ),
         });
       try {
         await reload();
@@ -445,14 +520,18 @@ export default function TenantMcpPanel({
   async function copyPrompt(connection) {
     try {
       await navigator.clipboard.writeText(
-        connection.secretOnly
-          ? connection.secret
-          : buildTenantMcpPrompt({ ...connection, tools: data.tools }),
+        connection.urlOnly
+          ? connection.text
+          : connection.secretOnly
+            ? connection.secret
+            : buildTenantMcpPrompt({ ...connection, tools: data.tools }),
       );
       onNotice(
-        connection.secretOnly
-          ? 'MCP 密钥已复制'
-          : 'MCP 接入提示词已复制，包含完整密钥、连接步骤、已授权工具说明和排障信息',
+        connection.urlOnly
+          ? '带密钥的 MCP 链接已复制。这个链接本身就是密码，只填进你自己的客户端'
+          : connection.secretOnly
+            ? 'MCP 密钥已复制'
+            : 'MCP 接入提示词已复制，包含完整密钥、连接步骤、已授权工具说明和排障信息',
       );
     } catch {
       onError('复制失败，请检查浏览器剪贴板权限后重试');
@@ -464,8 +543,18 @@ export default function TenantMcpPanel({
       <p className="text-sm text-slate-500">
         每个租户可开放多个 MCP
         链接，每个链接可创建多把密钥并单独分配工具权限。连接方式为 Streamable
-        HTTP，使用 Authorization: Bearer 密钥。
+        HTTP，使用 Authorization: Bearer 密钥；填不了请求头的客户端可以用「复制带密钥的链接」（链接里带
+        ?key=密钥）。谁生成用谁的：这里的密钥以创建它的管理员身份调用工具。
       </p>
+      {ready && data.personal ? (
+        <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+          成员自己的团队记忆 AI 链接：
+          {data.personal.enabled ? '已允许成员生成' : '已关闭'}，目前共{' '}
+          {data.personal.links} 条。成员在「团队记忆 → 接入 AI」里自己生成（bot
+          以成员本人身份读写团队记忆），管理员在「团队记忆 → 管理 → 成员 AI
+          链接」里查看、停用或关闭。
+        </p>
+      ) : null}
       {platform ? (
         <label className="block text-sm">
           租户{' '}
@@ -564,6 +653,7 @@ export default function TenantMcpPanel({
                 key={`${tenantId}-${endpoint.id}`}
                 endpoint={endpoint}
                 tools={data.tools}
+                members={data.members || []}
                 busy={busy}
                 mutate={mutate}
                 onSecret={setSecret}

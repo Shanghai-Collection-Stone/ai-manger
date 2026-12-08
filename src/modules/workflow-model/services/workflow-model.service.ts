@@ -451,6 +451,7 @@ export class WorkflowModelService {
       apiKey: provider.apiKey,
       tokensPerCredit: provider.tokensPerCredit,
       fixedTokensPerCall: provider.fixedTokensPerCall,
+      imageQuality: provider.imageQuality,
     };
   }
 

@@ -1,9 +1,11 @@
 import sharp from 'sharp';
 import type {
+  DouyinStickerPlan,
   DouyinTemplateAspect,
   DouyinVideoTemplate,
 } from '../entities/douyin-workbench.entity.js';
 import { readStoreVisitJson } from './douyin-store-visit-planner.service.js';
+import { readStickerPlan } from './douyin-video-sticker.js';
 
 type TemplateWindow = DouyinVideoTemplate['window'];
 
@@ -35,7 +37,7 @@ const TEMPLATE_WINDOW_MAX_HEIGHT = Math.round(
 const TEMPLATE_HOLE_PADDING = 6;
 
 /**
- * @description 版式规划结果：要不要套模板、原因、窗口比例与像素位置、文案与风格。
+ * @description 版式规划结果：要不要套模板、原因、窗口比例与像素位置、文案与风格；分段规划另带贴纸设计（不套模板时按它出贴纸层）。
  * @keyword-cn 模板规划结果, 版式方案
  * @keyword-en template-plan-result, layout-plan
  */
@@ -49,6 +51,7 @@ export interface DouyinTemplatePlan {
   sellingPoints: string[];
   cta: string;
   style: string;
+  sticker?: DouyinStickerPlan;
 }
 
 /**
@@ -134,6 +137,54 @@ export function sizeTemplateWindow(input: {
 }
 
 /**
+ * @description 横图的判断线：宽高比不小于 1.15（4:3、16:9 这类横拍）就算横图，套「上下模板」。
+ * @keyword-cn 横图判断, 横屏素材
+ * @keyword-en landscape-threshold, landscape-material
+ */
+export const DOUYIN_LANDSCAPE_RATIO = 1.15;
+
+/**
+ * @description 判断素材是不是横图（见 `DOUYIN_LANDSCAPE_RATIO`）。
+ * @keyword-cn 是否横图, 横屏判断
+ * @keyword-en is-landscape, orientation-check
+ * @param width 宽。
+ * @param height 高。
+ * @returns 是否横图，宽高无效时为 false。
+ */
+export function isLandscapeSize(width?: number, height?: number): boolean {
+  return Boolean(width && height && width / height >= DOUYIN_LANDSCAPE_RATIO);
+}
+
+/**
+ * @description 横图的「上下模板」窗口：视频铺满画布宽度，高度按素材比例，窗口中心沿用全片窗口的中心但夹在画布高度 42%～55% 之间，
+ *   上方留给标题、下方留给卖点与装饰；取偶数像素。
+ * @keyword-cn 上下模板窗口, 横图满宽窗口
+ * @keyword-en top-bottom-window, landscape-full-width
+ * @param window 全片窗口（取它的中心高度）。
+ * @param ratio 素材宽高比。
+ * @returns 1080×1920 画布上的窗口像素。
+ */
+export function fullWidthWindow(
+  window: TemplateWindow,
+  ratio: number,
+): TemplateWindow {
+  const { width: canvasWidth, height: canvasHeight } = DOUYIN_TEMPLATE_CANVAS;
+  const height = Math.min(
+    TEMPLATE_WINDOW_MAX_HEIGHT,
+    Math.max(2, Math.round(canvasWidth / ratio / 2) * 2),
+  );
+  const center = Math.min(
+    canvasHeight * 0.55,
+    Math.max(canvasHeight * 0.42, window.y + window.height / 2),
+  );
+  const y =
+    Math.floor(
+      Math.min(canvasHeight - height, Math.max(0, center - height / 2)) / 2,
+    ) * 2;
+  return { x: 0, y, width: canvasWidth, height };
+}
+
+/**
  * @description 截断并清理一段模板文案（去换行与首尾空白）。
  * @keyword-cn 模板文案清理, 文案截断
  * @keyword-en clean-template-text, truncate-copy
@@ -188,7 +239,7 @@ export function parseTemplatePlan(text: string): DouyinTemplatePlan {
 }
 
 /**
- * @description 读取逐段版式，支持含9:16在内的窗口比例；缺标题或明确关闭时不套，窗口换算为像素。
+ * @description 读取逐段版式，支持含9:16在内的窗口比例；缺标题或明确关闭时不套，窗口换算为像素；带 `sticker` 时一并读出贴纸设计。
 
  * @keyword-cn 读取模板规划, 模板规划字段
  * @keyword-en read-template-plan, template-plan-fields
@@ -219,7 +270,9 @@ export function readTemplatePlan(
         )
       : '4:3';
   const copy = normalizeTemplateCopy(raw);
+  const sticker = readStickerPlan(raw.sticker);
   return {
+    ...(sticker ? { sticker } : {}),
     useTemplate: raw.useTemplate !== false && Boolean(copy.title),
     reason: cleanTemplateText(raw.reason, 120),
     aspectRatio,

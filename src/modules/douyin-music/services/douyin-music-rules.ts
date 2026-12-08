@@ -42,7 +42,58 @@ export function normalizeBackgroundMusic(
     ? Math.min(100, Math.max(1, rawVolume))
     : (current?.volume ?? DOUYIN_MUSIC_DEFAULT_VOLUME);
   const unchanged = current?.trackId === trackId && current.volume === volume;
-  return { trackId, volume, updatedAt: unchanged ? current.updatedAt : now };
+  // 用户真动了曲目或音量才算用户选的；原样再存一次不改来源（AI 选的仍可被重新规划换掉）
+  return unchanged
+    ? {
+        trackId,
+        volume,
+        updatedAt: current.updatedAt,
+        ...(current.source ? { source: current.source } : {}),
+      }
+    : { trackId, volume, updatedAt: now, source: 'user' };
+}
+
+/**
+ * @description 把 AI 导演给的背景音乐风格规整成曲库分类：认英文键（warm）和中文名（温馨），认不出返回 undefined。
+ * @keyword-cn 规整音乐风格, 导演配乐风格
+ * @keyword-en read-music-mood, director-music-style
+ * @param {unknown} input 导演输出的 `music`。
+ * @returns {DouyinMusicCategory|undefined} 曲库分类。
+ */
+export function readMusicMood(input: unknown): DouyinMusicCategory | undefined {
+  const text = typeof input === 'string' ? input.trim() : '';
+  if (!text) return undefined;
+  if (Object.hasOwn(DOUYIN_MUSIC_CATEGORIES, text))
+    return text as DouyinMusicCategory;
+  const entry = Object.entries(DOUYIN_MUSIC_CATEGORIES).find(
+    ([, label]) => label === text,
+  );
+  return entry ? (entry[0] as DouyinMusicCategory) : undefined;
+}
+
+/**
+ * @description 自动选曲：在导演定的风格里挑一首可用的曲库或上传曲目；这个风格没有曲子时从全部可用曲目里挑，曲库是空的返回 0。
+ *   同一风格按选题 ID 轮着挑，让同一批脚本的配乐不全一样；结果只取决于输入，重复调用不会来回换。
+ * @keyword-cn 自动选背景音乐, 按风格选曲
+ * @keyword-en auto-pick-background-music, mood-based-track
+ * @param {Array<{id: number, category: DouyinMusicCategory, status?: string}>} tracks 可用曲目。
+ * @param {DouyinMusicCategory|undefined} mood 导演定的风格。
+ * @param {number} seed 轮换种子（选题 ID）。
+ * @returns {number} 曲目 ID，没有可选时为 0。
+ */
+export function pickAutoTrack(
+  tracks: Array<{ id: number; category: DouyinMusicCategory; status?: string }>,
+  mood: DouyinMusicCategory | undefined,
+  seed: number,
+): number {
+  const usable = tracks
+    .filter((track) => track.status !== 'archived' && track.id > 0)
+    .sort((a, b) => a.id - b.id);
+  const matched = mood ? usable.filter((track) => track.category === mood) : [];
+  const pool = matched.length ? matched : usable;
+  if (!pool.length) return 0;
+  const index = Math.abs(Math.round(Number(seed) || 0)) % pool.length;
+  return pool[index].id;
 }
 
 /**

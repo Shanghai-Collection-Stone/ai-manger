@@ -1,0 +1,42 @@
+{
+  "name": "夜色霓虹",
+  "description": "深紫夜色底加淡淡的网格，照片套一圈霓虹粉边框，白色胖字标题带粉色描边和青色光晕，气泡说明、星星和闪光，热闹、上头、夜生活感",
+  "suits": ["酒吧", "KTV", "夜宵", "烧烤", "Livehouse", "密室", "电玩", "派对"],
+  "scriptHint": "标题短、有冲劲，像夜场招牌或一句口号；小字口语、带情绪，可以用感叹",
+  "order": 30,
+  "base": "cinema",
+  "tone": "light",
+  "transition": { "type": "fadeblack", "duration": 0.5 },
+  "colors": { "night": "#140E26", "neon": "#FF4FD8", "cyan": "#3EF0FF", "lemon": "#F4FF6B" },
+  "background": { "color": "night", "pattern": "grid", "patternColor": "cyan", "patternAlpha": 0.08, "gap": 60 },
+  "window": {
+    "side": 70, "gap": 84, "bottom": 1440, "fit": "fit", "maxRatio": 1.3, "center": true,
+    "card": { "color": "neon", "inset": 8, "foot": 0, "shadow": false }
+  },
+  "title": {
+    "font": "chunky", "max": 150, "top": 186, "step": 150, "side": 70, "align": "left",
+    "fill": "white", "stroke": "neon", "strokeWidth": 10,
+    "shadow": { "dx": 0, "dy": 12, "color": "cyan", "alpha": 0.55 }, "tilt": -3, "spacing": 0.02
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "chunky", "size": 30, "color": "night", "fill": "lemon", "tilt": -4,
+      "at": "canvas-top-left", "dx": 64, "dy": 76, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "bold", "size": 26, "color": "cyan", "spacing": 0.4,
+      "at": "title-below", "dx": 6, "dy": 30, "delay": 0.4 },
+    { "kind": "text", "text": "NO.{no}", "font": "bold", "size": 24, "color": "lemon", "spacing": 0.3,
+      "at": "window-top-right", "align": "bottom-right", "dx": 0, "dy": -18, "delay": 0.5 },
+    { "kind": "bubble", "text": "{caption}", "font": "chunky", "size": 40, "color": "night", "fill": "white", "stroke": "neon", "strokeWidth": 5,
+      "tilt": 4, "maxWidth": 560, "at": "window-bottom-right", "align": "bottom-right", "dx": 26, "dy": 50, "delay": 0.9, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "star", "size": 60, "color": "lemon", "ink": "night", "strokeWidth": 3, "at": "brand-end", "dx": 12, "dy": -8, "delay": 0.2 },
+    { "kind": "sparkle", "size": 80, "color": "cyan", "at": "canvas-top-right", "dx": -96, "dy": 86, "delay": 0.3 },
+    { "kind": "sparkle", "size": 40, "color": "neon", "at": "canvas-top-right", "dx": -160, "dy": 178, "delay": 0.45 },
+    { "kind": "circle", "size": 132, "color": "cyan", "strokeWidth": 6, "alpha": 0.9, "at": "window-bottom-left", "align": "center", "dx": 8, "dy": -6, "delay": 0.7 },
+    { "kind": "word", "text": "NIGHT", "font": "bold", "size": 190, "color": "white", "alpha": 0.07, "at": "canvas-bottom-left", "align": "bottom-left", "dx": 36, "dy": -40, "delay": 0 }
+  ],
+  "tag": { "kind": "sticker", "text": "NO.{no} · {brand}", "font": "bold", "size": 26, "color": "night", "fill": "neon", "tilt": -3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "bold", "size": 32, "color": "white", "fill": "night", "stroke": "neon", "strokeWidth": 4, "tilt": -3 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "bold", "size": 24, "color": "night", "fill": "lemon" }
+}

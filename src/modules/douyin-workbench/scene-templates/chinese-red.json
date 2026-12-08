@@ -1,0 +1,42 @@
+{
+  "name": "国潮红金",
+  "description": "朱红底配金色细点纹，居中毛笔金字标题，照片描金边，红底印章写站号，喜庆、隆重、有中国味",
+  "suits": ["中餐", "老字号", "茶馆", "火锅", "糕点", "非遗", "节日", "国风"],
+  "scriptHint": "标题用四字词或对仗短语，有烟火气和年味，像门头对联；小字是一句有温度的介绍",
+  "order": 80,
+  "base": "brand",
+  "tone": "light",
+  "transition": { "type": "fade", "duration": 0.45 },
+  "colors": { "cinnabar": "#A61B1B", "gold": "#E8C27A", "cream": "#FBF1DC", "maroon": "#5E0D0D" },
+  "background": { "color": "cinnabar", "pattern": "dots", "patternColor": "gold", "patternAlpha": 0.16, "gap": 36 },
+  "window": {
+    "side": 96, "gap": 82, "bottom": 1420, "fit": "fit", "maxRatio": 1.35, "center": true,
+    "card": { "color": "gold", "inset": 8, "foot": 0, "shadow": true }
+  },
+  "title": {
+    "font": "brush", "max": 150, "top": 196, "step": 160, "side": 70, "align": "center",
+    "fill": "gold", "stroke": "maroon", "strokeWidth": 4,
+    "shadow": { "dx": 6, "dy": 8, "color": "maroon", "alpha": 0.7 }, "spacing": 0.06
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "kai", "size": 26, "color": "cinnabar", "fill": "gold", "radius": 4, "spacing": 0.12,
+      "at": "canvas-top-center", "align": "top-center", "dy": 86, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 20, "color": "gold", "alpha": 0.8, "spacing": 0.4,
+      "at": "title-below", "dy": 20, "delay": 0.4 },
+    { "kind": "text", "text": "{caption}", "font": "kai", "size": 34, "color": "cream", "spacing": 0.06, "maxWidth": 840,
+      "at": "card-bottom-center", "align": "top-center", "dy": 30, "delay": 0.7, "enter": "rise" },
+    { "kind": "sticker", "text": "第{no}站", "font": "brush", "size": 32, "color": "cream", "fill": "cinnabar", "stroke": "cream", "strokeWidth": 3, "radius": 6, "tilt": -6,
+      "at": "card-bottom-right", "align": "center", "dx": -36, "dy": -30, "delay": 0.9, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "line", "size": 180, "height": 2, "color": "gold", "alpha": 0.9, "at": "canvas-top-left", "dx": 90, "dy": 110, "delay": 0 },
+    { "kind": "line", "size": 180, "height": 2, "color": "gold", "alpha": 0.9, "at": "canvas-top-right", "align": "top-right", "dx": -90, "dy": 110, "delay": 0 },
+    { "kind": "circle", "size": 240, "color": "gold", "strokeWidth": 3, "alpha": 0.3, "at": "canvas-top-right", "align": "center", "dx": -10, "dy": 300, "delay": 0.2 },
+    { "kind": "circle", "size": 16, "color": "gold", "at": "canvas-top-left", "align": "center", "dx": 80, "dy": 111, "delay": 0 },
+    { "kind": "circle", "size": 16, "color": "gold", "at": "canvas-top-right", "align": "center", "dx": -80, "dy": 111, "delay": 0 }
+  ],
+  "tag": { "kind": "sticker", "text": "第{no}站 · {brand}", "font": "kai", "size": 26, "color": "cinnabar", "fill": "gold", "radius": 4,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "kai", "size": 32, "color": "gold", "fill": "maroon", "stroke": "gold", "strokeWidth": 2, "radius": 4 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "kai", "size": 24, "color": "cinnabar", "fill": "gold", "radius": 4 }
+}

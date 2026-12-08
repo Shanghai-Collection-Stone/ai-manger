@@ -36,6 +36,8 @@ function buildService(error: Error = new Error('STOP_AFTER_CAPTURE')) {
     {} as never,
   );
   jest.spyOn(service, 'readImage').mockResolvedValue(null);
+  // 出图失败会重试，测试里不等
+  service.templateRetryDelayMs = 0;
   return { service, agentService };
 }
 

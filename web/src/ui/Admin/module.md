@@ -21,21 +21,26 @@
 
 文件清单补充：`TenantMcpPanel.jsx`（链接与密钥管理界面）、`tenantMcpPrompt.js`（带协议说明和授权工具用途的可复制接入提示词）。
 
+- `DrivePanel({currentRole,tenants})` — 「团队记忆」Tab（原团队网盘；租户管理员与平台超管可见，超管默认看平台自己的空间 `platform`，可在「空间」下拉切到某个租户），内嵌 `../Drive/DriveView.jsx`；普通成员用独立页 `/pages/drive.html` | keywords: 后台团队记忆页, 后台网盘页, admin-drive-panel
 - `TenantMcpPanel({currentRole,tenants,onNotice,onError})` — 租户 MCP 链接、完整密钥、权限与接入提示词复制页面 | keywords: tenant-mcp-panel, key-management
 - `PermissionPicker({tools,selected,onChange,disabled})` — 按工具分组（图库与文章、抖音 · 通用 / 探店 / 门店点位 / 分镜）勾选单把密钥可用的工具，每组可全选或清空；没有分组的工具归到「其他」 | keywords: MCP权限勾选, 工具分组, mcp-permission-picker, tool-permission
-- `KeyEditor({item,tools,busy,onSave,onDelete,onCopyPrompt,onCopySecret,onRotate})` — 常显完整密钥并复制密钥与提示词，支持修改配置和显式重新生成 | keywords: mcp-key-editor, key-management
-- `EndpointEditor({endpoint,tools,busy,mutate,onSecret,onCopyPrompt})` — 修改或删除链接并创建独立密钥与传递提示词复制操作 | keywords: mcp-endpoint-editor, key-management
+- `DriveIdentityLine({item,members,busy,onReset})` — 密钥的网盘身份说明：创建人本人（管理员身份可写所有成员目录）；旧版指定过别人的密钥标出来并可一键「改回创建人」 | keywords: 网盘身份说明, drive-identity-line
+- `KeyEditor({item,tools,members,busy,onSave,onDelete,onCopyPrompt,onCopySecret,onCopyUrlWithKey,onRotate})` — 常显完整密钥并复制密钥、提示词与带密钥的链接，支持修改权限、有效期和显式重新生成；有网盘工具时显示网盘身份 | keywords: mcp-key-editor, key-management
+- `EndpointEditor({endpoint,tools,members,busy,mutate,onSecret,onCopyPrompt})` — 修改或删除链接并创建独立密钥（网盘身份就是创建人）与传递提示词复制操作 | keywords: mcp-endpoint-editor, key-management
 - `EndpointEditor.createKey(event)` — 创建密钥并交回可恢复的完整密钥与客户端配置 | keywords: mcp-create-key, recoverable-secret
 - `TenantMcpPanel.reload()` — 刷新当前租户的链接和密钥 | keywords: mcp-reload, key-management
 - `TenantMcpPanel.mutate(path,method,body)` — 提交配置变更并刷新列表 | keywords: mcp-mutation, key-management
 - `TenantMcpPanel.createEndpoint(event)` — 创建新的租户 MCP 链接 | keywords: mcp-create-endpoint, key-management
 - `TenantMcpPanel.copyPrompt(connection)` — 复制包含连接配置、已授权工具用途和排障信息的接入提示词并反馈结果 | keywords: 复制接入提示词, 工具说明, copy-mcp-prompt, tool-description
-- `buildTenantMcpPrompt({url,secret?,permissions?,tools?})` — 生成标准 MCP 接入提示词并仅列出当前密钥已授权工具说明 | keywords: MCP接入提示词, 工具说明, mcp-connection-prompt, tool-description
+- `buildTenantMcpPrompt({url,secret?,permissions?,tools?,driveMember?})` — 生成标准 MCP 接入提示词：请求头与链接带密钥两种接法、仅列出当前密钥已授权工具说明；有网盘工具时附网盘使用规范 | keywords: MCP接入提示词, 工具说明, mcp-connection-prompt, tool-description
+- `buildDriveUsageGuide({driveMember?,readOnly?})` — 从 `../Drive/drivePrompt.js` 转出（网页与桌面端共用）。网盘使用规范：标签优先的三步检索、只写个人目录、新文件至少 1 个已有标签与一句摘要、各上传方式与大小、同名冲突与删除规则、DRIVE_ 错误怎么处理 | keywords: 网盘使用规范, 标签检索流程, drive-usage-guide, tag-first-search
 - `adminApi.tenantMcp(path,options,tenantId)` — 调用 MCP 管理接口并携带超管选择的租户参数 | keywords: tenant-mcp-api, key-management
 
 “MCP 接入”Tab 只对超管、租户管理员开放；超管选择目标租户，租户管理员自动锁定本租户。完整密钥由有权限的后台列表返回，刷新后仍可查看；每行默认展示密钥、复制密钥、复制含密钥的接入提示词，权限与有效期编辑区折叠。历史仅有哈希的密钥成功调用一次后会自动补存，或经显式确认重新生成；重新生成不改权限、有效期或启用状态。中文/英文索引：租户MCP / tenant-mcp-panel，工具权限 / tool-permission，密钥管理 / key-management，可恢复密钥 / recoverable-secret。后端索引见 `../../../../src/modules/tenant-mcp/module.md`。
 
 复制接入提示词（copy-mcp-prompt / mcp-connection-prompt）包含 Streamable HTTP 连接地址、Bearer 鉴权、初始化与协议版本协商、标准 tools/list 与 tools/call 用法、请求头、当前密钥已授权工具的用途说明（工具说明 / tool-description）、文章入库和二维码含义、异步抓取轮询和常见错误排查。创建密钥提示区及已有密钥行都可随时复制含完整密钥的提示词；密钥尚不可恢复时禁用复制按钮，不把前缀或占位符当作完整密钥。工具说明来自后端工具目录，不列出未授权能力；原有纯 JSON“复制客户端配置”保留。
+
+团队记忆接入（谁生成用谁的）：这里的密钥以创建它的管理员本人身份读写团队记忆（可写所有成员目录），不能再替别人指定身份；成员要接自己的 bot，在团队记忆「接入 AI」里自己生成链接。面板顶部显示成员个人链接的开关与数量，明细在「团队记忆 → 管理 → 成员 AI 链接」。每行多一个「复制带密钥的链接」（`<MCP 地址>?key=<密钥>`），给填不了请求头的客户端用，提示文案提醒链接即密码。接入提示词同时给出请求头配置与只填地址的配置；密钥有 `memory_` 工具时附 `buildDriveUsageGuide` 生成的团队记忆使用规范，可整段交给 Muse、WorkBuddy、GPT、Claude 等 Agent。
 
 ### AdminApp.jsx
 

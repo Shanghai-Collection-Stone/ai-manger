@@ -54,9 +54,11 @@ import type {
   AdminSessionEntity,
   AdminUserEntity,
   AdminUserRole,
+  AiImageQuality,
   ClawConnectStatus,
   XhsAccountEntity,
 } from '../entities/admin.entity.js';
+import { isAiImageQuality } from '../entities/admin.entity.js';
 
 /**
  * @description 对外返回的成员视图，可包含关联平台账号的邮箱
@@ -1533,6 +1535,7 @@ export class AdminService {
       isDefault?: boolean;
       tokensPerCredit?: number;
       fixedTokensPerCall?: number;
+      imageQuality?: AiImageQuality;
     },
   ): Promise<AdminAiProviderEntity> {
     this.assertSuperAdmin(currentUser);
@@ -1564,6 +1567,10 @@ export class AdminService {
       fixedTokensPerCall:
         input.fixedTokensPerCall && input.fixedTokensPerCall > 0
           ? input.fixedTokensPerCall
+          : undefined,
+      imageQuality:
+        modelCategory === 'image' && isAiImageQuality(input.imageQuality)
+          ? input.imageQuality
           : undefined,
       updatedAt: now,
     };
@@ -1605,6 +1612,7 @@ export class AdminService {
       isDefault?: boolean;
       tokensPerCredit?: number;
       fixedTokensPerCall?: number;
+      imageQuality?: AiImageQuality;
     },
   ): Promise<AdminAiProviderEntity | null> {
     this.assertSuperAdmin(currentUser);
@@ -1648,6 +1656,9 @@ export class AdminService {
     if (typeof input.fixedTokensPerCall === 'number') {
       updates.fixedTokensPerCall =
         input.fixedTokensPerCall > 0 ? input.fixedTokensPerCall : undefined;
+    }
+    if (isAiImageQuality(input.imageQuality)) {
+      updates.imageQuality = input.imageQuality;
     }
     // 先清掉同类目下其它默认项, 再把目标置为默认。
     // 否则在 findOneAndUpdate 设默认的瞬间会与旧默认项同时满足
@@ -1979,6 +1990,7 @@ export class AdminService {
     apiKey?: string;
     tokensPerCredit?: number;
     fixedTokensPerCall?: number;
+    imageQuality?: AiImageQuality;
   } | null> {
     // image 严格按 isDefault=true 查找：未显式设为默认时直接返回 null，
     // 让调用方走 meitu-cli 降级。不复用 getDefaultAiProvider，避免其
@@ -1996,6 +2008,7 @@ export class AdminService {
       apiKey: row.apiKey,
       tokensPerCredit: row.tokensPerCredit,
       fixedTokensPerCall: row.fixedTokensPerCall,
+      imageQuality: row.imageQuality,
     };
   }
 
@@ -2017,6 +2030,7 @@ export class AdminService {
     apiKey?: string;
     tokensPerCredit?: number;
     fixedTokensPerCall?: number;
+    imageQuality?: AiImageQuality;
   } | null> {
     if (!ObjectId.isValid(id)) return null;
     const row = await this.aiProviders.findOne({
@@ -2041,6 +2055,7 @@ export class AdminService {
       apiKey: row.apiKey,
       tokensPerCredit: row.tokensPerCredit,
       fixedTokensPerCall: row.fixedTokensPerCall,
+      imageQuality: row.imageQuality,
     };
   }
 

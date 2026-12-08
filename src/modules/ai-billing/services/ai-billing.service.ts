@@ -19,6 +19,7 @@ import {
 } from '../entities/ai-service-credit.entity.js';
 import type {
   AiBillingContext,
+  AiImageUsageDetail,
   AiProviderBillingSnapshot,
   AiUsageRecordEntity,
 } from '../entities/ai-usage-record.entity.js';
@@ -49,6 +50,8 @@ interface ActiveCallState {
   free: boolean;
   /** 需要真实扣费：有限额度租户 + 付费提供商，两者同时成立才预扣 */
   chargeable: boolean;
+  /** 只记录：费用已在服务级固定扣费里，记录失败也不能影响业务 */
+  recordOnly: boolean;
   provider: AiProviderBillingSnapshot;
   estimatedInputTokens: number;
   estimatedOutputTokens: number;
@@ -530,8 +533,26 @@ export class AiBillingService {
     context: AiBillingContext;
     provider: AiProviderBillingSnapshot;
   }): Promise<void> {
-    if (this.providerBillingSuppression.getStore()) return;
     const fixed = this.positiveInteger(input.provider.fixedTokensPerCall);
+    if (this.providerBillingSuppression.getStore()) {
+      // 服务级已固定扣费（如小红书文章生成）：不再预扣，但仍记一条用量，
+      // 否则这类生图在用量表里完全看不到，无法和供应商账单对账。记录失败只告警。
+      try {
+        const state = await this.createCallState({
+          ...input,
+          modality: 'image',
+          initialTokens: fixed ?? 0,
+          estimatedInputTokens: 0,
+          recordOnly: true,
+        });
+        if (state) this.activeCalls.set(input.callId, state);
+      } catch (error) {
+        this.logger.warn(
+          `[billing] service-billed image record skipped callId=${input.callId} error=${this.errorCode(error)}`,
+        );
+      }
+      return;
+    }
     const state = await this.createCallState({
       ...input,
       modality: 'image',
@@ -550,8 +571,9 @@ export class AiBillingService {
   async completeImageCall(
     callId: string,
     usage?: { inputTokens: number; outputTokens: number; totalTokens: number },
+    imageDetail?: AiImageUsageDetail,
   ): Promise<void> {
-    await this.finishCall(callId, 'succeeded', usage);
+    await this.finishCall(callId, 'succeeded', usage, undefined, imageDetail);
   }
 
   /**
@@ -598,6 +620,8 @@ export class AiBillingService {
     initialTokens: number;
     estimatedInputTokens: number;
     requireFixedForFiniteTenant?: boolean;
+    /** 服务级已扣费，只记录不预扣 */
+    recordOnly?: boolean;
   }): Promise<ActiveCallState | null> {
     const now = new Date();
     const tenant = await this.resolveTenant(input.context);
@@ -610,7 +634,8 @@ export class AiBillingService {
     // 免费提供商：管理员未填 tokensPerCredit 即表示该模型不计费。此时不做任何
     // 额度校验与预扣，只落用量流水，避免免费服务被计费配置缺失挡成 fail-closed。
     const free = !tokensPerCredit;
-    const chargeable = !unlimited && !free;
+    const recordOnly = input.recordOnly === true;
+    const chargeable = !unlimited && !free && !recordOnly;
     if (
       chargeable &&
       input.modality === 'chat' &&
@@ -657,6 +682,7 @@ export class AiBillingService {
             : 0,
           unlimited,
           free,
+          ...(recordOnly ? { serviceBilled: true } : {}),
           createdAt: now,
           updatedAt: now,
         },
@@ -705,6 +731,7 @@ export class AiBillingService {
       unlimited,
       free,
       chargeable,
+      recordOnly,
       provider: input.provider,
       estimatedInputTokens: input.estimatedInputTokens,
       estimatedOutputTokens: 0,
@@ -793,6 +820,7 @@ export class AiBillingService {
     status: AiUsageRecordEntity['status'],
     usage?: { inputTokens: number; outputTokens: number; totalTokens: number },
     errorCode?: string,
+    imageDetail?: AiImageUsageDetail,
   ): Promise<void> {
     const state = this.activeCalls.get(callId);
     if (!state) return;
@@ -844,24 +872,33 @@ export class AiBillingService {
       }
     }
     const now = new Date();
-    await this.usages.updateOne(
-      { callId, status: 'started' },
-      {
-        $set: {
-          status,
-          tokenSource: fixed ? 'fixed' : usage ? 'actual' : 'estimated',
-          inputTokens: usage?.inputTokens ?? state.estimatedInputTokens,
-          outputTokens: usage?.outputTokens ?? state.estimatedOutputTokens,
-          actualTotalTokens: usage?.totalTokens,
-          billedTokens,
-          chargedUnits,
-          theoreticalUnits: desiredUnits,
-          errorCode,
-          updatedAt: now,
-          completedAt: now,
+    try {
+      await this.usages.updateOne(
+        { callId, status: 'started' },
+        {
+          $set: {
+            status,
+            tokenSource: fixed ? 'fixed' : usage ? 'actual' : 'estimated',
+            inputTokens: usage?.inputTokens ?? state.estimatedInputTokens,
+            outputTokens: usage?.outputTokens ?? state.estimatedOutputTokens,
+            actualTotalTokens: usage?.totalTokens,
+            billedTokens,
+            chargedUnits,
+            theoreticalUnits: desiredUnits,
+            errorCode,
+            ...(imageDetail ? { imageDetail } : {}),
+            updatedAt: now,
+            completedAt: now,
+          },
         },
-      },
-    );
+      );
+    } catch (error) {
+      // 只记录的流水写失败不能让已成功的业务调用变成失败
+      if (!state.recordOnly) throw error;
+      this.logger.warn(
+        `[billing] service-billed record finish failed callId=${callId} error=${this.errorCode(error)}`,
+      );
+    }
   }
 
   /**

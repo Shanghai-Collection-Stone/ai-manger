@@ -4,20 +4,23 @@ import type {
   DouyinStoreVisitStart,
 } from '../entities/douyin-workbench.entity.js';
 
-/** @description 读取统一出片流程的起点：只有明确写了 `script` 才是从脚本开始，旧数据与缺省都按从门店开始。 @keyword-cn 读取出片起点, 从脚本开始 @keyword-en read-production-start, script-first-start */
+/** @description 读取统一出片流程的起点（只分门店 / 非门店两类画面规则）：明确写了 `script` 或导演模式 `drama` 都按从脚本开始（不选门店、画面从图库或 AI 来），
+ *   旧数据与缺省按从门店开始；要区分导演模式用 `isDramaStart`。 @keyword-cn 读取出片起点, 从脚本开始 @keyword-en read-production-start, script-first-start */
 export function storeVisitStart(
   setting: Pick<DouyinStoreVisitSetting, 'start'> | null | undefined,
-): DouyinStoreVisitStart {
-  return setting?.start === 'script' ? 'script' : 'store';
+): Exclude<DouyinStoreVisitStart, 'drama'> {
+  return setting?.start === 'script' || setting?.start === 'drama' ? 'script' : 'store';
 }
 
 /** @description 所有探店视频共享的实景与稳定镜头约束，追加在模型规划之后：镜头只能固定机位或缓慢推近、画面始终在原图范围以内，不新增、不改变画面里的东西，但画面里本来就有的东西要自然地动起来，不能像一张照片往前推。 @keyword-cn 实景保真约束, 稳定镜头 @keyword-en real-scene-constraints, stable-camera */
 export const STORE_VISIT_REAL_SCENE_RULES =
-  '【实景硬约束】原始场景图是环境、产品和设施的唯一画面依据；说明和台词不授权扩展画面。保持原图布局、产品身份、招牌和可见文字，不新增图外空间、菜品、设施或路人；只在所给图片可见范围内拍摄。单段只有一个连续镜头，镜头只能固定机位或缓慢推近图里已有的主体，画面始终落在原图边框以内、只往里收不往外扩：不平移、不上下摇、不拉远、不后退、不环绕、不跟拍、不升降、不切镜、不穿门，不露出原图边框以外的任何区域，不模拟走向图外区域；不得改变陈设布局、产品身份和设施结构。画面要像实拍视频而不是一张照片往前推：原图里本来就有的东西自然地动起来，例如灯光与霓虹流动闪烁、屏幕和投影在播放、布帘和旗子轻轻晃动、热气和水汽飘动、原图里已有的人轻微活动。不添加字幕、水印或新文字。';
+  '【实景硬约束】原始场景图是环境、产品和设施的唯一画面依据；说明和台词不授权扩展画面。保持原图布局、产品身份、招牌和可见文字，不新增图外空间、菜品、设施或路人；只在所给图片可见范围内拍摄。单段只有一个连续镜头，镜头只能固定机位或缓慢小幅推近图里已有的主体，画面始终落在原图边框以内、只往里收不往外扩：不平移、不上下摇、不拉远、不后退、不环绕、不跟拍、不升降、不切镜、不穿过门洞、布帘或通道，不露出原图边框以外的任何区域，不模拟走向图外区域；不得改变陈设布局、产品身份和设施结构。画面要像实拍视频而不是一张照片往前推：原图里本来就有的东西自然地动起来，例如灯光与霓虹流动闪烁、屏幕和投影在播放、布帘和旗子轻轻晃动、热气和水汽飘动、原图里已有的人轻微活动。不添加字幕、水印或新文字。';
 
-/** @description 从脚本开始的画面约束：画面不是门店实拍，不需要「只拍图里有的东西」那组硬约束，只要求以所给图片为准延续主体、人物与画风，镜头平稳、画面活起来、不加文字。 @keyword-cn 从脚本开始画面约束, 创意画面约束 @keyword-en script-first-scene-rules, creative-scene-rules */
+/** @description 从脚本开始的画面约束：不称门店，但画面同样只能往图里收、不能往图外扩——脚本画面多半从门店图库挑的实拍图，
+ *   放开运镜时模型会一路穿过门洞、布帘编出图里没有的空间（2026-12-01「集合石宣传」第 1 段从前台穿过幕布编出整片就餐区和菜品墙）。
+ *   以所给图片为准延续主体、人物与画风，镜头只固定或小幅推近，画面活起来、不加文字。 @keyword-cn 从脚本开始画面约束, 画面不外扩 @keyword-en script-first-scene-rules, stay-in-frame */
 export const SCRIPT_FIRST_SCENE_RULES =
-  '【画面约束】以所给图片为首帧和画面依据：保持主体、人物长相与穿着、画风和色调一致；单段只有一个连续镜头，运镜平稳，不切镜、不快速甩动；画面里的东西自然地动起来，不要像一张照片往前推。不添加字幕、水印或新文字。';
+  '【画面约束】以所给图片为首帧和唯一画面依据：保持主体、人物长相与穿着、画风和色调一致；说明和台词不授权扩展画面。单段只有一个连续镜头，镜头只能固定机位或缓慢小幅推近图里已有的主体，画面始终落在原图边框以内、只往里收不往外扩：不平移、不上下摇、不拉远、不后退、不环绕、不跟拍、不升降、不切镜，不穿过门洞、布帘或通道，不走进图里的另一个空间，不露出原图以外的任何区域，不新增图里没有的空间、物体、人物或文字。画面里本来就有的东西自然地动起来，不要像一张照片往前推。不添加字幕、水印或新文字。';
 
 /** @description 按起点取画面约束：从门店开始用实景硬约束 `STORE_VISIT_REAL_SCENE_RULES`，从脚本开始用 `SCRIPT_FIRST_SCENE_RULES`。 @keyword-cn 按起点取画面约束, 实景约束开关 @keyword-en scene-rules-by-start, real-scene-switch */
 export function storeVisitSceneRules(scriptFirst: boolean): string {
@@ -80,8 +83,11 @@ export function supportsStoreVisitReferences(model: string): boolean {
 export function isStoreVisitSegmentReady(
   segment: DouyinStoreVisitSegment | undefined,
 ): boolean {
+  // 保留原声的实拍片段不配音，记下截取时长就算好
   if (isStoreVisitLocalSegment(segment))
-    return Boolean(segment?.audioUrl && Number(segment.audioSeconds) > 0);
+    return Boolean(
+      (segment?.keepAudio || segment?.audioUrl) && Number(segment?.audioSeconds) > 0,
+    );
   return Boolean(segment?.videoId && segment.nativeAudio === true);
 }
 
@@ -127,7 +133,10 @@ export function isStoreVisitSceneStart(
   return (
     index === 0 ||
     segments[index]?.sceneImageId !== segments[index - 1]?.sceneImageId ||
-    segments[index]?.sceneVideoId !== segments[index - 1]?.sceneVideoId
+    segments[index]?.sceneVideoId !== segments[index - 1]?.sceneVideoId ||
+    // 导演模式：同一张图换了同框角色也是另一场戏
+    (segments[index]?.cast ?? []).join(',') !==
+      (segments[index - 1]?.cast ?? []).join(',')
   );
 }
 
@@ -137,12 +146,15 @@ export function readStoreVisitSceneKeyframe(
   segments: DouyinStoreVisitSegment[],
 ) {
   if (storeVisitVisualSource(segment) !== 'generated') return undefined;
+  // 导演模式同一张场景图可能出现不同的同框角色，同框名单也一样才共享
+  const castKey = (item: DouyinStoreVisitSegment) => (item.cast ?? []).join(',');
   return (
     segment.keyframe ||
     segments.find(
       (item) =>
         item.sceneImageId === segment.sceneImageId &&
         item.shot === segment.shot &&
+        castKey(item) === castKey(segment) &&
         storeVisitVisualSource(item) === 'generated' &&
         item.keyframe,
     )?.keyframe

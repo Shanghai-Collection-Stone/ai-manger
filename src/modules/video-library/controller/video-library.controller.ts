@@ -369,6 +369,7 @@ export class VideoLibraryController {
     const res = await this.videos.remove({
       ids: [videoId],
       tenantId: scope.tenantId,
+      username: scope.userId,
     });
     return { ok: res.deleted > 0, orphanKeys: res.orphanKeys };
   }
@@ -397,7 +398,11 @@ export class VideoLibraryController {
       .map((id) => Number(id))
       .filter((id) => Number.isFinite(id));
     if (ids.length === 0) throw new BadRequestException('IDS_REQUIRED');
-    const res = await this.videos.remove({ ids, tenantId: scope.tenantId });
+    const res = await this.videos.remove({
+      ids,
+      tenantId: scope.tenantId,
+      username: scope.userId,
+    });
     return { ok: true, ...res };
   }
 

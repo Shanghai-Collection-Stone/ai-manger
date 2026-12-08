@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AdminModule } from '../admin/admin.module.js';
 import { AiAgentModule } from '../ai-agent/ai-agent.module.js';
 import { AiBillingModule } from '../ai-billing/ai-billing.module.js';
+import { BehaviorModule } from '../behavior/behavior.module.js';
 import { DataSourceModule } from '../data-source/data-source.module.js';
 import { DouyinMusicModule } from '../douyin-music/douyin-music.module.js';
 import { DouyinPersonaModule } from '../douyin-persona/douyin-persona.module.js';
@@ -9,6 +10,7 @@ import { GalleryModule } from '../gallery/gallery.module.js';
 import { GenerationQueueModule } from '../generation-queue/generation-queue.module.js';
 import { KnowledgeModule } from '../knowledge/knowledge.module.js';
 import { ModelConcurrencyModule } from '../model-concurrency/model-concurrency.module.js';
+import { TeamMemoryModule } from '../team-memory/team-memory.module.js';
 import { WorkflowModelModule } from '../workflow-model/workflow-model.module.js';
 import { PixmaxModule } from '../pixmax/pixmax.module.js';
 import { OpensourceVideoModule } from '../opensource-video/opensource-video.module.js';
@@ -18,6 +20,8 @@ import { DouyinOperationService } from './services/douyin-operation.service.js';
 import { DouyinPixmaxVideoService } from './services/douyin-pixmax-video.service.js';
 import { DouyinShuyanVideoService } from './services/douyin-shuyan-video.service.js';
 import { DouyinOpensourceVideoService } from './services/douyin-opensource-video.service.js';
+import { DouyinVideoFxService } from './services/douyin-video-fx.service.js';
+import { DouyinVideoSceneService } from './services/douyin-video-scene.service.js';
 import { DouyinCosyVoiceService } from './services/douyin-cosyvoice.service.js';
 import { DouyinChildTopicGenerationService } from './services/douyin-child-topic-generation.service.js';
 import { DouyinGenerationJobService } from './services/douyin-generation-job.service.js';
@@ -29,6 +33,7 @@ import { DouyinVideoDirectorService } from './services/douyin-video-director.ser
 import { DouyinVideoTemplateService } from './services/douyin-video-template.service.js';
 import { DouyinVideoQueueService } from './services/douyin-video-queue.service.js';
 import { DouyinStoreVisitService } from './services/douyin-store-visit.service.js';
+import { DouyinDramaService } from './services/douyin-drama.service.js';
 import { DouyinStoreVisitPipelineService } from './services/douyin-store-visit-pipeline.service.js';
 import { DouyinStoreVisitPlannerService } from './services/douyin-store-visit-planner.service.js';
 import { DouyinStoreVisitSpotService } from './services/douyin-store-visit-spot.service.js';
@@ -49,6 +54,7 @@ import { DouyinStoreVisitAutopilotService } from './services/douyin-store-visit-
     AdminModule,
     AiAgentModule,
     AiBillingModule,
+    BehaviorModule,
     DataSourceModule,
     DouyinMusicModule,
     DouyinPersonaModule,
@@ -56,6 +62,7 @@ import { DouyinStoreVisitAutopilotService } from './services/douyin-store-visit-
     GenerationQueueModule,
     KnowledgeModule,
     ModelConcurrencyModule,
+    TeamMemoryModule,
     WorkflowModelModule,
     PixmaxModule,
     OpensourceVideoModule,
@@ -75,12 +82,15 @@ import { DouyinStoreVisitAutopilotService } from './services/douyin-store-visit-
     DouyinSegmentImageService,
     DouyinUnifyService,
     DouyinStoreVisitService,
+    DouyinDramaService,
     DouyinStoreVisitPipelineService,
     DouyinStoreVisitPlannerService,
     DouyinStoreVisitSpotService,
     DouyinStoryboardGenerationService,
     DouyinStoryboardImageService,
     DouyinVideoDirectorService,
+    DouyinVideoFxService,
+    DouyinVideoSceneService,
     DouyinVideoQueueService,
     DouyinVideoStorageService,
     DouyinVideoTemplateService,

@@ -1,0 +1,39 @@
+{
+  "name": "草地野餐",
+  "description": "浅草绿底，居中的楷体标题配黄色荧光笔，照片装在带投影的白边相框里，手绘小太阳、爱心和波浪线，清新、明亮、户外感",
+  "suits": ["户外", "露营", "公园", "亲子", "花店", "农场", "春游", "野餐"],
+  "scriptHint": "标题清新、有季节感，像出游手记；小字温柔、带画面，写看到了什么",
+  "order": 40,
+  "base": "film",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.45 },
+  "colors": { "meadow": "#EAF3DD", "leaf": "#2F5D3A", "sunny": "#FFD45C", "berry": "#F28B82" },
+  "background": { "color": "meadow", "pattern": "dots", "patternColor": "leaf", "patternAlpha": 0.1, "gap": 40 },
+  "window": {
+    "side": 96, "gap": 92, "bottom": 1440, "fit": "fit", "maxRatio": 1.2, "center": true,
+    "card": { "color": "white", "inset": 18, "foot": 18, "shadow": true }
+  },
+  "title": {
+    "font": "kai", "max": 128, "top": 196, "step": 146, "side": 80, "align": "center",
+    "fill": "leaf", "spacing": 0.04, "highlight": { "color": "sunny", "alpha": 0.8, "height": 0.4 }
+  },
+  "page": [
+    { "kind": "pin", "text": "{brand}", "font": "kai", "size": 30, "color": "leaf", "fill": "white", "stroke": "leaf", "strokeWidth": 3,
+      "at": "canvas-top-left", "dx": 64, "dy": 66, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 24, "color": "leaf", "alpha": 0.7, "spacing": 0.32,
+      "at": "title-below", "dy": 22, "delay": 0.4 },
+    { "kind": "sticker", "text": "{caption}", "font": "kai", "size": 32, "color": "white", "fill": "leaf", "tilt": 3, "maxWidth": 560,
+      "at": "card-bottom-right", "align": "top-right", "dx": 16, "dy": -30, "delay": 0.8, "enter": "rise" },
+    { "kind": "text", "text": "No.{no}", "font": "kai", "size": 30, "color": "leaf",
+      "at": "card-bottom-left", "align": "top-left", "dx": 4, "dy": 22, "delay": 0.6 }
+  ],
+  "decorations": [
+    { "kind": "sun", "size": 170, "color": "sunny", "ink": "leaf", "at": "canvas-top-right", "dx": -36, "dy": 36, "delay": 0.2 },
+    { "kind": "heart", "size": 72, "color": "berry", "ink": "leaf", "strokeWidth": 3, "tilt": -12, "at": "window-top-left", "align": "center", "dx": 6, "dy": 2, "delay": 0.9 },
+    { "kind": "squiggle", "size": 180, "height": 46, "color": "berry", "strokeWidth": 7, "at": "card-bottom-left", "align": "top-left", "dx": 130, "dy": 30, "delay": 1.0 }
+  ],
+  "tag": { "kind": "pin", "text": "{brand}", "font": "kai", "size": 28, "color": "leaf", "fill": "white", "stroke": "leaf", "strokeWidth": 3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "kai", "size": 32, "color": "white", "fill": "leaf", "tilt": -2 },
+  "label": { "kind": "pin", "text": "{no} {label}", "font": "kai", "size": 26, "color": "leaf", "fill": "white", "stroke": "leaf", "strokeWidth": 3 }
+}

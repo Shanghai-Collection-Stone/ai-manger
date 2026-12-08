@@ -1,0 +1,43 @@
+{
+  "name": "夏日汽水",
+  "description": "汽水蓝底冒着白色气泡点，白色胖字标题带海蓝描边，白边照片后面垫柠檬黄纸，小太阳、闪光和胶带，清爽、明亮、夏天感",
+  "suits": ["冷饮", "冰淇淋", "海边", "泳池", "水果", "夏天", "奶茶", "露营"],
+  "scriptHint": "标题清爽、带点雀跃，像汽水广告，短句加感叹；小字一句冰爽的感受",
+  "order": 150,
+  "base": "pop",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.4 },
+  "colors": { "soda": "#BDE6F7", "ocean": "#1E6FB8", "foam": "#FFFFFF", "lemon": "#FFE45C", "coral": "#FF7A6B" },
+  "background": { "color": "soda", "pattern": "dots", "patternColor": "foam", "patternAlpha": 0.6, "gap": 34 },
+  "window": {
+    "side": 84, "gap": 76, "bottom": 1420, "fit": "fit", "maxRatio": 1.3, "center": true,
+    "card": { "color": "foam", "inset": 16, "foot": 0, "shadow": true,
+      "backing": { "color": "lemon", "tilt": 5, "dx": 26, "dy": -12 } }
+  },
+  "title": {
+    "font": "chunky", "max": 150, "top": 176, "step": 156, "side": 60, "align": "left",
+    "fill": "foam", "stroke": "ocean", "strokeWidth": 10,
+    "shadow": { "dx": 0, "dy": 10, "color": "ocean", "alpha": 1 }, "tilt": -3, "stagger": 30, "spacing": 0.02
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "chunky", "size": 26, "color": "foam", "fill": "ocean", "tilt": -3,
+      "at": "canvas-top-left", "dx": 60, "dy": 64, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "bold", "size": 22, "color": "ocean", "spacing": 0.3,
+      "at": "title-below", "dx": 2, "dy": 16, "delay": 0.4 },
+    { "kind": "sticker", "text": "No.{no}", "font": "chunky", "size": 28, "color": "foam", "fill": "coral", "stroke": "foam", "strokeWidth": 4, "tilt": 6,
+      "at": "card-bottom-right", "align": "center", "dx": -40, "dy": -10, "delay": 0.6, "enter": "rise" },
+    { "kind": "bubble", "text": "{caption}", "font": "chunky", "size": 36, "color": "ocean", "fill": "foam", "stroke": "ocean", "strokeWidth": 4, "tilt": -2, "maxWidth": 580,
+      "at": "card-bottom-left", "align": "top-left", "dx": -10, "dy": -40, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "sun", "size": 130, "color": "lemon", "ink": "ocean", "at": "canvas-top-right", "align": "top-right", "dx": -56, "dy": 48, "delay": 0.2 },
+    { "kind": "sparkle", "size": 62, "color": "foam", "ink": "ocean", "strokeWidth": 3, "at": "window-top-left", "align": "center", "dx": 4, "dy": 4, "delay": 0.5 },
+    { "kind": "tape", "size": 160, "height": 46, "color": "coral", "alpha": 0.8, "tilt": 32, "at": "window-top-right", "align": "center", "dx": 6, "dy": -20, "delay": 0.9 },
+    { "kind": "circle", "size": 70, "color": "foam", "strokeWidth": 4, "alpha": 0.9, "at": "canvas-top-right", "align": "center", "dx": -230, "dy": 210, "delay": 0.3 },
+    { "kind": "circle", "size": 34, "color": "foam", "strokeWidth": 3, "alpha": 0.9, "at": "canvas-top-right", "align": "center", "dx": -170, "dy": 268, "delay": 0.35 }
+  ],
+  "tag": { "kind": "sticker", "text": "No.{no} {brand}", "font": "chunky", "size": 28, "color": "foam", "fill": "ocean", "stroke": "foam", "strokeWidth": 4, "tilt": -3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "chunky", "size": 32, "color": "ocean", "fill": "lemon", "stroke": "foam", "strokeWidth": 4, "tilt": -3 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "chunky", "size": 24, "color": "ocean", "fill": "foam", "stroke": "ocean", "strokeWidth": 3 }
+}

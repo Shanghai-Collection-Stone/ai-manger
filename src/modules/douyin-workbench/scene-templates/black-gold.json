@@ -1,0 +1,38 @@
+{
+  "name": "黑金质感",
+  "description": "纯黑底、细金线描边照片、象牙白宋体标题居中，金色宽字距英文与店名，安静、昂贵、有仪式感",
+  "suits": ["高端餐厅", "酒店", "酒吧", "日料", "牛排", "珠宝", "会所", "纪念日"],
+  "scriptHint": "标题克制、高级，少用形容词，像品牌广告语；小字一句交代菜品或空间的细节",
+  "order": 90,
+  "base": "cinema",
+  "tone": "light",
+  "transition": { "type": "fadeblack", "duration": 0.6 },
+  "colors": { "onyx": "#0E0D0C", "gold": "#C9A86A", "ivory": "#EDE6D6" },
+  "background": { "color": "onyx", "pattern": "none" },
+  "window": {
+    "side": 120, "gap": 116, "bottom": 1400, "fit": "fit", "maxRatio": 1.3, "center": true,
+    "card": { "color": "gold", "inset": 3, "foot": 0, "shadow": false }
+  },
+  "title": { "font": "serif", "max": 104, "top": 256, "step": 128, "side": 80, "align": "center", "fill": "ivory", "spacing": 0.14 },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 20, "color": "gold", "spacing": 0.5,
+      "at": "canvas-top-center", "align": "top-center", "dy": 118, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 20, "color": "gold", "spacing": 0.45,
+      "at": "title-below", "dy": 26, "delay": 0.4 },
+    { "kind": "text", "text": "NO. {no}", "font": "medium", "size": 18, "color": "gold", "spacing": 0.4,
+      "at": "window-top-center", "align": "bottom-center", "dy": -22, "delay": 0.5 },
+    { "kind": "text", "text": "{caption}", "font": "serif", "size": 28, "color": "ivory", "alpha": 0.86, "spacing": 0.1, "maxWidth": 800,
+      "at": "card-bottom-center", "align": "top-center", "dy": 36, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "line", "size": 64, "height": 2, "color": "gold", "at": "canvas-top-center", "align": "top-center", "dy": 168, "delay": 0.1 },
+    { "kind": "line", "size": 2, "height": 44, "color": "gold", "alpha": 0.6, "at": "canvas-top-left", "dx": 64, "dy": 64, "delay": 0 },
+    { "kind": "line", "size": 44, "height": 2, "color": "gold", "alpha": 0.6, "at": "canvas-top-left", "dx": 64, "dy": 64, "delay": 0 },
+    { "kind": "line", "size": 2, "height": 44, "color": "gold", "alpha": 0.6, "at": "canvas-top-right", "align": "top-right", "dx": -64, "dy": 64, "delay": 0 },
+    { "kind": "line", "size": 44, "height": 2, "color": "gold", "alpha": 0.6, "at": "canvas-top-right", "align": "top-right", "dx": -64, "dy": 64, "delay": 0 }
+  ],
+  "tag": { "kind": "sticker", "text": "NO.{no}  {brand}", "font": "medium", "size": 22, "color": "gold", "fill": "onyx", "stroke": "gold", "strokeWidth": 2, "radius": 0, "spacing": 0.3,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "medium", "size": 28, "color": "ivory", "fill": "onyx", "stroke": "gold", "strokeWidth": 2, "radius": 0, "spacing": 0.2 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "medium", "size": 20, "color": "gold", "fill": "onyx", "stroke": "gold", "strokeWidth": 2, "radius": 0 }
+}

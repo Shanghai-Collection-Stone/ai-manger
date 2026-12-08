@@ -1,5 +1,8 @@
 import { ObjectId } from 'mongodb';
-import type { DouyinBackgroundMusicSetting } from '../../douyin-music/entities/douyin-music.entity.js';
+import type {
+  DouyinBackgroundMusicSetting,
+  DouyinMusicCategory,
+} from '../../douyin-music/entities/douyin-music.entity.js';
 
 /**
  * @description 抖音分镜引用的真实图库或视频库素材。
@@ -107,6 +110,27 @@ export const DOUYIN_SCRIPT_STYLES = {
     tone: '语气放慢、贴近，像朋友坐下来聊',
     visual: '暖黄柔光，低对比，木质与布艺材质，午后氛围，画面温润舒缓',
   },
+  story: {
+    label: '电影叙事',
+    tone: '像一部短片的旁白：从一个画面或瞬间切入，句子短、有画面感，情绪层层推进，结尾留一点余韵',
+    visual:
+      '微电影质感，浅景深，低饱和冷暖对比，镜头之间有情绪递进，像短片的分镜',
+    narrative:
+      '【叙事｜电影叙事】把整条讲成一个小故事，不按卖点清单念：开场先给一个画面、一个细节或一种心情（时间、天气、光线、一个动作），不急着报店名；中段每段是故事里的一个场景，跟着镜头往前走，信息和卖点藏在细节和感受里；结尾回到开场的意象收束，再轻轻点出店名或一句邀请，像片尾字幕，不像广告。',
+    speaker: '使用克制的旁白口吻，像短片的画外音。',
+    sceneStyles: ['cinema', 'vlog'],
+  },
+  vlog: {
+    label: 'Vlog 日记',
+    tone: '第一人称记录，像带朋友一起逛，口语、真实、有现场反应和小情绪，允许一点碎碎念',
+    visual:
+      '生活方式 vlog 质感，手持跟拍，自然光，明亮清新，画面带着人的视角和动线',
+    narrative:
+      '【叙事｜Vlog 日记】用第一人称记录这一趟：开场交代今天在哪、为什么来（如「周末带你们来……」「今天终于来打卡……」）；中段按实际动线一站一站走，每段说我看到什么、尝到或玩到什么、第一反应是什么，可以有一点小惊喜或小吐槽；结尾说真实感受，给一句自然的推荐或下次还想来的理由。',
+    speaker:
+      '用博主第一人称的画外音（人不出镜，但用「我」「我们」来讲，像 vlog 的自述）。',
+    sceneStyles: ['vlog', 'scrapbook', 'pop'],
+  },
 } as const;
 
 /**
@@ -115,6 +139,31 @@ export const DOUYIN_SCRIPT_STYLES = {
  * @keyword-en script-style-key, style-enum
  */
 export type DouyinScriptStyle = keyof typeof DOUYIN_SCRIPT_STYLES;
+
+/**
+ * @description 读一种脚本风格的叙事写法（电影叙事、Vlog 日记这类改变整条讲法的风格才有）：叙事结构、画外音口吻、配套的版式风格；
+ *   其余风格只定调性，返回空对象。
+ * @keyword-cn 脚本叙事写法, 叙事结构
+ * @keyword-en script-narrative, narrative-structure
+ * @param key 选题的 `scriptStyle`。
+ * @returns 叙事结构、画外音口吻与优先的版式风格。
+ */
+export function scriptNarrativeOf(key?: string): {
+  label?: string;
+  narrative?: string;
+  speaker?: string;
+  sceneStyles?: readonly DouyinSceneStyle[];
+} {
+  if (!key || !(key in DOUYIN_SCRIPT_STYLES)) return {};
+  const style = DOUYIN_SCRIPT_STYLES[key as DouyinScriptStyle];
+  if (!('narrative' in style)) return {};
+  return {
+    label: style.label,
+    narrative: style.narrative,
+    speaker: style.speaker,
+    sceneStyles: style.sceneStyles,
+  };
+}
 
 /**
  * @description 生成视频的声音设置（结构化，按脚本保存，整片与分镜共用）：
@@ -161,6 +210,8 @@ export interface DouyinVideoTemplate {
   style: string;
   /** AI 的规划理由（为什么套 / 不套、窗口为什么这么放） */
   reason?: string;
+  /** 模板图出图失败（重试、借用后整条一张都没有）时的中文原因；有它时模板已停用，界面提示重新生成模板 */
+  error?: string;
   /** 窗口透明的模板 PNG */
   imageUrl?: string;
   /** 模板 + 首帧拼合的预览图（也可作封面） */
@@ -171,7 +222,110 @@ export interface DouyinVideoTemplate {
   variants?: Record<string, DouyinVideoTemplate>;
   /** 分段模板对应的素材标识，换素材后旧模板不再使用 */
   sourceKey?: string;
+  /** 分段：AI 导演给这段设计的贴纸（花字短语、贴纸题材、画面里空着的角落），不套模板时按它出贴纸层 */
+  sticker?: DouyinStickerPlan;
+  /** 分段：不套模板时叠在满屏画面上的透明贴纸层 PNG（AI 生图贴纸抠绿后摆进空角落，宽高比与本段素材一致） */
+  stickerUrl?: string;
+  /** 分段：贴纸层叠在本段首帧上的预览图 */
+  stickerCoverUrl?: string;
+  /** 分段：贴纸层按哪组设计和素材画的（`sourceKey` + 贴纸设计），变了就重画 */
+  stickerKey?: string;
+  /** 分段：用素材包在本地合成的叠加层指纹（素材包、版式、文字、组号都在里面）；有它时不再补 AI 贴纸层 */
+  layoutKey?: string;
+  /** 整条：AI 生成的素材包（一张抠好绿的素材图 + 横幅、贴纸的位置），各段的标题、卖点叠加层都用它在本地合成 */
+  kit?: DouyinMaterialKit;
+  /** 分段：字幕卡（本段首帧 + 手写大字，片头与每组第一段才有），拼接时插在这段前面，停一会儿再叠化进视频 */
+  cardUrl?: string;
+  /** 分段：字幕卡上的字 */
+  cardText?: string;
+  /** 分段：素材画进首帧（baked）还是拼接时叠加（overlay），导演按段选 */
+  decor?: 'baked' | 'overlay';
+  /** 分段：叠加的段不带贴纸的底层（横幅文字 / 上下模板底），贴纸改成 `layers` 里的动画层；旧外壳用 `imageUrl` / `stickerUrl`（贴纸压死的静态层） */
+  baseUrl?: string;
+  /** 分段：拼接时叠的动画素材（贴纸动效、段尾金句） */
+  layers?: DouyinMotionLayer[];
+  /** 分段：用哪个 AI 动效素材（`kit.fx` 的键） */
+  fx?: string;
   updatedAt: Date;
+}
+
+/**
+ * @description AI 导演给的素材包设计：风格一句话、三色（主色 / 点缀色 / 文字色）和贴纸题材。
+ * @keyword-cn 素材包设计, 配色与题材
+ * @keyword-en kit-plan, palette-and-ideas
+ */
+export interface DouyinKitPlan {
+  theme: string;
+  colors: { primary: string; accent: string; text: string };
+  ideas: string[];
+}
+
+/**
+ * @description 素材图上的一块素材：在图上的像素外接框、面积、种类（旧素材包有横幅底框，现在只画线描装饰），`idea` 是它画的是第几个物件。
+ * @keyword-cn 素材块, 线描装饰
+ * @keyword-en kit-piece, line-ornament
+ */
+export interface DouyinKitPiece {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  area: number;
+  kind: 'banner' | 'sticker';
+  /** 对应素材包 `ideas` 的序号（按格子认出来的） */
+  idea?: number;
+}
+
+/**
+ * @description 整条视频共用的素材包：设计指纹（风格、配色、题材变了才重画）、抠好绿的素材图地址（出图失败时为空，只用本地画的横幅）与素材块。
+ * @keyword-cn 素材包, 整条共用素材
+ * @keyword-en material-kit, shared-decorations
+ */
+export interface DouyinMaterialKit extends DouyinKitPlan {
+  key: string;
+  sheetUrl?: string;
+  pieces: DouyinKitPiece[];
+  /** AI 动效素材：键是英文描述，视频模型在绿底上生成，后台慢慢补，可用了拼接时叠上 */
+  fx?: Record<string, DouyinFxClip>;
+  /** 字幕卡的手写大字：一张抠好绿的字图与各行位置（出图失败时没有图，字幕卡用本地字体排字） */
+  lettering?: {
+    key: string;
+    sheetUrl?: string;
+    lines: Array<{
+      text: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      area: number;
+    }>;
+  };
+  updatedAt: Date;
+}
+
+/**
+ * @description 贴纸可以摆放的画面角落（底部两角会让开字幕区）。
+ * @keyword-cn 贴纸角落, 贴纸位置
+ * @keyword-en sticker-corners, sticker-placement
+ */
+export const DOUYIN_STICKER_CORNERS = [
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+] as const;
+export type DouyinStickerCorner = (typeof DOUYIN_STICKER_CORNERS)[number];
+
+/**
+ * @description AI 导演给一段设计的贴纸：花字短语（2～8 字，只用脚本里的事实）、两个卡通贴纸题材、画面里空着、可以放贴纸的角落（按优先顺序）。
+ *   不套版式模板的段靠它点缀画面，避免成片只剩满屏原片和字幕。
+ * @keyword-cn 贴纸设计, 花字短语
+ * @keyword-en sticker-plan, sticker-caption
+ */
+export interface DouyinStickerPlan {
+  text: string;
+  ideas: string;
+  corners: DouyinStickerCorner[];
 }
 
 /**
@@ -194,6 +348,222 @@ export interface DouyinShotDirection {
     duration: number;
     reason: string;
   };
+  /** AI 导演给这段选的素材与动效 */
+  effects?: DouyinShotEffects;
+  /** AI 导演给这段定的版式与文案（探店：杂志 / 杂志转满屏 / 多宫格） */
+  scene?: DouyinScenePlan;
+}
+
+/**
+ * @description 探店成片每段的版式（节奏由导演按段定，切换都在换句处硬切）：`magazine` 杂志（大标题 + 窗口视频缓慢推近）、
+ *   `magazine-full` 杂志开场后切满屏、`full-magazine` 先满屏放原片再切进杂志页、`full` 整段满屏（人物出镜段一律用它，人物不进杂志框）、
+ *   `grid` 多宫格（本段放主格出声，另两段放陪衬格只有画面）。
+ * @keyword-cn 场景版式, 杂志满屏宫格
+ * @keyword-en scene-layouts, magazine-full-grid
+ */
+export const DOUYIN_SCENE_LAYOUTS = [
+  'magazine',
+  'magazine-full',
+  'full-magazine',
+  'full',
+  'grid',
+] as const;
+export type DouyinSceneLayout = (typeof DOUYIN_SCENE_LAYOUTS)[number];
+
+/**
+ * @description 整条视频的版式风格（导演按门店气质挑一套，整条统一，用户可以手动换）：`white` 白底粗黑、`brand` 门店主色底、
+ *   `overlay` 标题压图、`cinema` 电影感（黑底宽银幕）、`film` 胶片相纸（照片模糊底 + 白色相纸框 + 手写标题）、
+ *   `vlog` 大字 Vlog（满屏画面 + 毛笔大标题 + 英文小字 + 半透明 VLOG 大字）、`scrapbook` 手帐拼贴（浅色点格纸 + 拍立得相框 + 胶带贴纸 + 描边手绘标题）、
+ *   `pop` 活力涂鸦（亮色粗边框 + 描边胖字标题 + 对话气泡与手绘小太阳、闪光、斜纹）。
+ * @keyword-cn 版式风格, 整条统一风格
+ * @keyword-en scene-styles, video-skin
+ */
+export const DOUYIN_SCENE_STYLES = [
+  'white',
+  'brand',
+  'overlay',
+  'cinema',
+  'film',
+  'vlog',
+  'scrapbook',
+  'pop',
+] as const;
+export type DouyinSceneStyle = (typeof DOUYIN_SCENE_STYLES)[number];
+
+/**
+ * @description AI 导演给一段定的版式与文案：版式、大标题（1～2 行）、图下小字（宫格段是页眉右侧的小字）、地点短名（宫格格子上的标签）、
+ *   宫格段的陪衬段序号（从 1 开始）。
+ * @keyword-cn 分段版式规划, 标题小字
+ * @keyword-en scene-plan, title-caption
+ */
+export interface DouyinScenePlan {
+  layout: DouyinSceneLayout;
+  title: string[];
+  caption: string;
+  label: string;
+  partners?: number[];
+  /** 杂志与满屏互切的段：从第几句台词开始切换（从 1 数，至少 2） */
+  cut?: number;
+  /** 一行英文小字（大写，如 `THE TASTE OF SUMMER`），大字 Vlog 排在标题下面 */
+  en?: string;
+}
+
+/**
+ * @description 版式里的一层文字图形（后台排好的透明 PNG）：左上角位置（画布像素）、出现与退场时间（秒）、入场（上滑淡入 / 淡入）与退场方式，
+ *   `phase` 为 `page` 只在杂志页阶段、`full` 只在满屏阶段（时间相对切点）。
+ * @keyword-cn 版式文字图层, 入场退场
+ * @keyword-en scene-layer, enter-exit
+ */
+export interface DouyinSceneLayer {
+  url: string;
+  x: number;
+  y: number;
+  start: number;
+  end?: number;
+  enter: 'rise' | 'fade';
+  exit?: 'lift' | 'fade';
+  /** `back` 垫在视频下面（照片模糊底、相纸框、白边），没有入场动效 */
+  phase?: 'page' | 'full' | 'back';
+}
+
+/**
+ * @description 宫格里的一格：没有 `key` 是本段自己的视频（主格，出声），有 `key` 是陪衬段（只有画面，合成时换成那段的视频地址）；
+ *   位置大小（画布像素）、入场方式、入场延迟与陪衬视频的入点。
+ * @keyword-cn 宫格格子, 陪衬段
+ * @keyword-en scene-panel, partner-segment
+ */
+export interface DouyinScenePanel {
+  key?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  enter: 'left' | 'right' | 'up' | 'zoom';
+  delay: number;
+  offset?: number;
+}
+
+/**
+ * @description 一段排好的版式场景：按哪张图排的、版式与文案、文字图层、杂志窗口、切满屏的最早时间与平移方向、宫格；`layoutKey` 是排版指纹，没变就沿用。
+ * @keyword-cn 版式场景, 排好的分段版式
+ * @keyword-en video-scene, laid-out-segment
+ */
+export interface DouyinVideoScene {
+  sourceKey: string;
+  layout: DouyinSceneLayout;
+  /** 合成时实际用的版式（大字 Vlog 的杂志页按满屏合成，标题整组叠在画面上），缺省同 `layout` */
+  concatLayout?: DouyinSceneLayout;
+  title: string[];
+  caption: string;
+  label: string;
+  layers: DouyinSceneLayer[];
+  window?: { x: number; y: number; width: number; height: number };
+  cutAfter?: number;
+  /** 从第几句台词开始切换（导演定的），客户端按字幕找到那一句的开口时间 */
+  cutPhrase?: number;
+  pan?: 1 | -1;
+  panels?: DouyinScenePanel[];
+  /** 页面底色 */
+  background?: string;
+  /** 窗口展开时遮挡用的颜色（窗口下面垫着白色相纸或白边时是白色） */
+  windowColor?: string;
+  /** 页面阶段的字幕：白底上深色字 `dark`、深色底上白字 `light`；离画布底边的距离（电影感把字幕放在画面下方黑边里） */
+  subtitleTone?: 'dark' | 'light';
+  subtitleBottom?: number;
+  layoutKey: string;
+}
+
+/**
+ * @description 整条视频的版式场景：店名、从照片里取的主色、各段场景（键是段 ID）。
+ * @keyword-cn 全片版式场景, 店名主色
+ * @keyword-en video-scenes, brand-accent
+ */
+export interface DouyinVideoScenes {
+  brand: string;
+  accent: string;
+  /** 整条视频的版式风格（用预设模板时记模板最接近的内置风格） */
+  style: DouyinSceneStyle;
+  /** 用的预设版式模板 ID（`scene-templates/` 里的文件名），为空表示按内置风格排 */
+  template?: string;
+  /** 段与段之间的转场（用预设模板时按模板的，缺省按风格的） */
+  transition?: { type: 'slideup' | 'fadeblack' | 'fade'; duration: number };
+  /** 风格是谁定的：`user` 用户手动换过（之后导演重新规划不再改它），缺省是导演定的 */
+  styleSource?: 'user';
+  /** 人物出镜段的身份小标签（如「探店 · 小林」） */
+  presenter?: string;
+  scenes: Record<string, DouyinVideoScene>;
+  updatedAt: Date;
+}
+
+/**
+ * @description 叠加贴纸的动效：弹入、漂浮、摇摆、飘落、旋转（导演只能选前三种，飘落和旋转太花，按漂浮处理）。
+ * @keyword-cn 贴纸动效, 动画预设
+ * @keyword-en sticker-motion, motion-presets
+ */
+export const DOUYIN_LAYER_MOTIONS = [
+  'pop',
+  'float',
+  'sway',
+  'fall',
+  'spin',
+] as const;
+export type DouyinLayerMotion = (typeof DOUYIN_LAYER_MOTIONS)[number];
+
+/**
+ * @description AI 导演给一段选的素材与动效：`decor` 素材画进首帧由视频模型动（baked）还是拼接时叠加、本地做动画（overlay）；
+ *   `intro` 开头字幕卡上的手写大字；`outro` 段尾弹出的金句；`motion` 叠加贴纸的动效；`fx` 要视频模型在绿底上生成的动效素材（英文，`fxZh` 中文说明）。
+ * @keyword-cn 分镜素材动效, 导演动效规划
+ * @keyword-en shot-effects, director-effects
+ */
+export interface DouyinShotEffects {
+  decor: 'baked' | 'overlay';
+  intro?: string;
+  outro?: string;
+  motion?: DouyinLayerMotion;
+  /** 这段配哪个线描装饰：素材包 `ideas` 里和这段内容最贴的那个 */
+  icon?: string;
+  fx?: string;
+  fxZh?: string;
+}
+
+/**
+ * @description 一段画面上的一层动画素材（拼接时叠）：图片（贴纸、金句大字）或抠绿的动效视频；位置按中心点（0～1）与宽度占比（0～1）给，
+ *   `start` / `end` 是相对本段开头的秒数（负数表示离段尾多少秒，`end` 不给就到段尾），出现与消失都淡入淡出。
+ * @keyword-cn 动画素材层, 叠加动效
+ * @keyword-en animated-layer, overlay-motion
+ */
+export interface DouyinMotionLayer {
+  url: string;
+  kind: 'image' | 'video';
+  cx: number;
+  cy: number;
+  w: number;
+  start: number;
+  end?: number;
+  motion?: DouyinLayerMotion;
+  /** 视频素材是绿底，叠之前抠掉（旧的 AI 动效素材） */
+  chroma?: boolean;
+  /** `luma`：视频素材是黑底光效，按亮度抠掉黑底（外壳声明 `luma-layers` 才用） */
+  key?: 'luma';
+  /** 整层不透明度（0～1），缺省不透明 */
+  opacity?: number;
+}
+
+/**
+ * @description AI 动效素材（视频模型在绿底上生成的几秒小片段）的生成状态：排队、生成中、可用、失败。
+ * @keyword-cn 动效素材状态, 绿底特效视频
+ * @keyword-en fx-clip-status, green-screen-fx
+ */
+export interface DouyinFxClip {
+  prompt: string;
+  zh: string;
+  /** 生成时的底色：`black` 是黑底光效（按亮度抠），没有时是旧的绿底素材 */
+  background?: 'black';
+  status: 'pending' | 'running' | 'ready' | 'failed';
+  jobId?: string;
+  url?: string;
+  error?: string;
+  updatedAt: Date;
 }
 
 /**
@@ -206,22 +576,51 @@ export interface DouyinVideoDirection {
   fingerprint: string;
   shots: Record<string, DouyinShotDirection>;
   note?: string;
+  /** AI 导演按脚本情绪和画面定的背景音乐风格（曲库分类）；用户没自己选音乐时按它自动配乐 */
+  music?: DouyinMusicCategory;
   error?: string;
   updatedAt: Date;
 }
 
 /**
- * @description 段间转场：硬切、叠化、闪白、闪黑。
+ * @description 段间转场（ffmpeg xfade 的转场名）：硬切、叠化、溶解、闪白、闪黑，以及擦除、滑动、平滑推移、圆形展开收拢、推近、径向等明显转场。
  * @keyword-cn 段间转场, 转场类型
  * @keyword-en clip-transitions, transition-types
  */
 export const DOUYIN_EDIT_TRANSITIONS = [
   'cut',
   'fade',
+  'dissolve',
   'fadewhite',
   'fadeblack',
+  'wipeleft',
+  'wiperight',
+  'slideleft',
+  'slideright',
+  'slideup',
+  'slidedown',
+  'smoothleft',
+  'smoothright',
+  'circleopen',
+  'circleclose',
+  'zoomin',
+  'radial',
 ] as const;
 export type DouyinEditTransition = (typeof DOUYIN_EDIT_TRANSITIONS)[number];
+
+/**
+ * @description 导演能选的转场：只留叠化、溶解、短暂黑场、柔和推移和硬切这类克制的，别的（擦除、圆形、径向、推近等）一律按叠化处理。
+ * @keyword-cn 克制转场, 简约剪辑
+ * @keyword-en elegant-transitions, restrained-editing
+ */
+export const DOUYIN_ELEGANT_TRANSITIONS: readonly DouyinEditTransition[] = [
+  'cut',
+  'fade',
+  'dissolve',
+  'fadeblack',
+  'smoothleft',
+  'smoothright',
+];
 
 /**
  * @description AI 剪辑方案（出片后看抽帧与人声区间定）：每段掐头去尾的入点出点（秒，相对原片）、段间转场与时长、字幕位置与大小、封面取第几段的第几秒。
@@ -281,11 +680,12 @@ export type DouyinStoreVisitTemplate =
 
 /**
  * @description 统一出片流程的起点：`store` 从门店开始（先定门店再写脚本，画面配门店实拍，实景硬约束生效），
- *   `script` 从脚本开始（不选门店，画面从图库挑或 AI 生图）。旧数据没有这个字段，一律按 `store` 算。
- * @keyword-cn 出片起点, 从脚本开始
- * @keyword-en production-start, script-first-start
+ *   `script` 从脚本开始（不选门店，画面从图库挑或 AI 生图），`drama` 导演模式的一章（流程图排好人物、场景与对白，
+ *   画面规则同从脚本开始，每段按说话的人换音色与人物参考）。旧数据没有这个字段，一律按 `store` 算。
+ * @keyword-cn 出片起点, 从脚本开始, 导演模式
+ * @keyword-en production-start, script-first-start, drama-start
  */
-export const DOUYIN_STORE_VISIT_STARTS = ['store', 'script'] as const;
+export const DOUYIN_STORE_VISIT_STARTS = ['store', 'script', 'drama'] as const;
 export type DouyinStoreVisitStart = (typeof DOUYIN_STORE_VISIT_STARTS)[number];
 
 /**
@@ -338,6 +738,14 @@ export interface DouyinStoreVisitSegment {
   voiceId?: string;
   /** @description 为 true 时视频已包含最终音轨（原生声音或锚定配音），合成时保留该音轨 */
   nativeAudio?: boolean;
+  /** @description 导演模式：这句台词由谁说（章节角色表 `storeVisit.drama.cast[].id`），为空是旁白；配音按这个角色的音色 */
+  speaker?: string;
+  /** @description 导演模式：这一场同框出镜的角色（最多 3 个，说话的人排第一），合成首帧时把他们一起放进场景 */
+  cast?: string[];
+  /** @description 导演模式的实拍片段保留原声：直接用这段实拍的画面和声音，不再配音，`clipSeconds` 是截取的秒数 */
+  keepAudio?: boolean;
+  /** @description 保留原声的实拍片段截取多少秒（从 `clipStart` 起），缺省用到素材结尾（最长 30 秒） */
+  clipSeconds?: number;
 }
 
 /**
@@ -479,6 +887,8 @@ export interface DouyinStoreVisitSetting {
   autopilot?: DouyinStoreVisitAutopilot;
   /** @description 起点：`store` 从门店开始、`script` 从脚本开始（不选门店），缺省按 `store`；见 `DOUYIN_STORE_VISIT_STARTS` */
   start?: DouyinStoreVisitStart;
+  /** @description 写脚本时 AI 按脚本气质挑的预设版式模板 ID（从脚本开始的脚本才挑），排版时优先用它；用户手动换过风格或模板后不再看它 */
+  sceneTemplate?: string;
   /** @description 独立的探店创作脚本正文，包含主题、叙事结构、画面安排与卖点依据，可先编辑再生成台词 */
   script?: string;
   /** 用户填写或确认的脚本正文，托管自检只提示问题。 */
@@ -528,6 +938,157 @@ export interface DouyinStoreVisitSetting {
   voiceAnchor?: DouyinStoreVisitVoiceAnchor;
   /** @description AI 导演流水线：一段一段出片的状态，服务端写，用户接口不能直接改 */
   pipeline?: DouyinStoreVisitPipeline;
+  /** @description 导演模式的一章：流程图与排成镜头时用到的角色快照，只在 `start='drama'` 时有 */
+  drama?: DouyinDramaChapterSetting;
+}
+
+/**
+ * @description 导演模式的一个角色：人物库角色（`personaId`，出镜形象取它的正面参考图）或自选形象照，配一个录好的音色；
+ *   真人实拍的角色可以只挂实拍片段，在流程图里把片段连到场景上直接用。
+ * @keyword-cn 导演模式角色, 预录人物
+ * @keyword-en drama-cast-member, prerecorded-character
+ */
+export interface DouyinDramaCastMember {
+  /** @description 角色 ID（字母数字，项目内唯一），台词的说话人与流程图人物节点都用它 */
+  id: string;
+  name: string;
+  /** @description 身份与性格，例如「咖啡店老板，嘴硬心软」，AI 编剧按它写台词 */
+  role?: string;
+  /** @description 人物库角色 ID，出镜形象用它的正面参考图、外貌描述进提示词 */
+  personaId?: number;
+  /** @description 出镜形象照（图库图片），没挂人物库角色时用它；两者都有时以人物库角色为准 */
+  face?: DouyinMediaReference;
+  /** @description 外貌描述（人物库角色的外貌或自己写的），写进首帧与视频提示词 */
+  look?: string;
+  /** @description 这个角色说话用的音色（录音克隆、音色库或设计的音色），没有时按 `voicePrompt` 描述出声 */
+  voice?: DouyinDramaCastVoice;
+  /** @description 声音描述，例如「低沉男声，说话慢」，没有录好的音色时交给视频模型按描述出声 */
+  voicePrompt?: string;
+  /** @description 真人实拍片段（视频库），在流程图里作为这个角色的素材连到场景上 */
+  footage?: DouyinStoreVisitSceneVideo[];
+}
+
+/**
+ * @description 导演模式角色的音色：与探店设置里的音色字段同义，按角色各存一份，配音时按说话的人取。
+ * @keyword-cn 角色音色, 按角色配音
+ * @keyword-en cast-voice, per-speaker-voice
+ */
+export interface DouyinDramaCastVoice {
+  voiceId: string;
+  voiceName?: string;
+  voiceSource?: 'clone' | 'preset' | 'design';
+  speechEngine?: 'cosyvoice' | 'qwen3-tts';
+  voiceProviderId?: string;
+  voiceModel?: string;
+}
+
+/**
+ * @description 导演模式的一章：一章出一条短视频，写好剧本后对应一个子选题（`topicId`）。
+ * @keyword-cn 导演模式章节, 一章一条视频
+ * @keyword-en drama-chapter, chapter-per-video
+ */
+export interface DouyinDramaChapter {
+  id: string;
+  /** @description 第几章，从 1 开始 */
+  no: number;
+  title: string;
+  /** @description 这一章讲什么（AI 编剧按它写这一章的场景与对白） */
+  summary?: string;
+  /** @description 这一章的子选题 ID，写过剧本才有 */
+  topicId?: number;
+}
+
+/**
+ * @description 导演模式项目（存在母选题上）：主题、整体剧情、画面风格、角色表与章节大纲。
+ * @keyword-cn 导演模式项目, 主题剧情
+ * @keyword-en drama-project, theme-and-plot
+ */
+export interface DouyinDramaProject {
+  theme: string;
+  plot?: string;
+  /** @description 画面与叙事风格的补充说明，例如「都市轻喜剧，暖色调」 */
+  style?: string;
+  cast: DouyinDramaCastMember[];
+  chapters: DouyinDramaChapter[];
+  updatedAt?: Date;
+}
+
+/**
+ * @description 导演模式流程图节点：场景（标题、地点、画面动作、对白）、人物（角色 ID）或素材（图库图片 / 视频库视频）。
+ * @keyword-cn 流程图节点, 场景人物素材
+ * @keyword-en drama-graph-node, scene-character-material
+ */
+export interface DouyinDramaGraphNode {
+  id: string;
+  type: 'scene' | 'character' | 'material';
+  x: number;
+  y: number;
+  data: {
+    title?: string;
+    /** @description 场景：地点与时间，例如「深夜的便利店」 */
+    setting?: string;
+    /** @description 场景：画面里发生什么（动作、神态、镜头），写进首帧与视频提示词 */
+    action?: string;
+    /** @description 场景：对白，一句一段视频；`speaker` 是角色 ID，空为旁白 */
+    lines?: DouyinDramaLine[];
+    /** @description 场景用实拍视频时保留它的原声（不配音） */
+    keepAudio?: boolean;
+    /** @description 人物：角色 ID */
+    castId?: string;
+    /** @description 素材：图库图片或视频库视频，`description` 是素材说明 */
+    media?: DouyinMediaReference & { description?: string; durationSeconds?: number };
+  };
+}
+
+/**
+ * @description 导演模式的一句对白。
+ * @keyword-cn 对白, 说话人
+ * @keyword-en dialogue-line, speaker
+ */
+export interface DouyinDramaLine {
+  id: string;
+  speaker?: string;
+  text: string;
+  /** @description 念法（情绪、语速），配音时作为情感指令 */
+  delivery?: string;
+}
+
+/**
+ * @description 导演模式流程图连线：`next` 场景接场景（播放顺序），`cast` 人物出镜到场景，`material` 素材用在场景上。
+ * @keyword-cn 流程图连线
+ * @keyword-en drama-graph-edge
+ */
+export interface DouyinDramaGraphEdge {
+  id: string;
+  from: string;
+  to: string;
+  kind: 'next' | 'cast' | 'material';
+}
+
+/**
+ * @description 导演模式一章的流程图。
+ * @keyword-cn 导演流程图
+ * @keyword-en drama-graph
+ */
+export interface DouyinDramaGraph {
+  nodes: DouyinDramaGraphNode[];
+  edges: DouyinDramaGraphEdge[];
+}
+
+/**
+ * @description 章节子选题上的导演模式设置：所属章节、流程图，以及排成镜头时的角色快照（出片时按它取每段说话人的形象与音色）。
+ * @keyword-cn 章节导演设置, 角色快照
+ * @keyword-en drama-chapter-setting, cast-snapshot
+ */
+export interface DouyinDramaChapterSetting {
+  chapterId: string;
+  graph: DouyinDramaGraph;
+  /** @description 排成镜头时的角色快照（只含这一章出场的角色），改了母选题角色表后重新排成镜头才生效 */
+  cast?: DouyinDramaCastMember[];
+  /** @description AI 编剧最近一次写这一章的时间 */
+  writtenAt?: Date;
+  /** @description 最近一次排成镜头的时间 */
+  arrangedAt?: Date;
 }
 
 /**
@@ -561,6 +1122,8 @@ export interface DouyinScriptDraft {
   key: string;
   title: string;
   script: string;
+  /** 写脚本时 AI 按脚本气质挑的预设版式模板 ID（`scene-templates/` 里的文件名），没有合适的为空 */
+  sceneTemplate?: string;
 }
 
 /**
@@ -577,6 +1140,9 @@ export interface DouyinTopicEntity {
   /** @description 脚本（子选题）的制作方式，生成脚本时选择；旧数据缺省使用分镜制作，旧探店母选题也带这个字段。 */
   productionMode?: 'storyboard' | 'store-visit';
   parentId?: number;
+  /** @description 从 AI 候选脚本挑进来的子选题记下来源任务与候选键，原稿在任务的 `result.drafts` 里；手写或旧数据为空 */
+  sourceJobId?: string;
+  sourceDraftKey?: string;
   title: string;
   /** @description 母选题引用的知识 ID，AI 生成脚本时把知识内容注入提示词；子选题不写 */
   knowledgeIds?: string[];
@@ -607,8 +1173,12 @@ export interface DouyinTopicEntity {
   videoTemplate?: DouyinVideoTemplate;
   /** @description AI 导演的出片前规划（各段运镜与画面动态），配图 / 配场景完成后自动生成，画面变了自动重做 */
   videoDirection?: DouyinVideoDirection;
+  /** @description 探店成片的版式场景（杂志 / 满屏 / 宫格，文字图层已排好），导演规划完排版，合成时交给客户端 */
+  videoScenes?: DouyinVideoScenes;
   /** @description 探店模式的场景、音色、台词与分段，为空表示没用过探店模式 */
   storeVisit?: DouyinStoreVisitSetting;
+  /** @description 导演模式项目（只在母选题上）：主题、剧情、角色表与章节，每章写好后是一个 `start='drama'` 的子选题 */
+  drama?: DouyinDramaProject;
   /** @description 为 true 时，桌面客户端发现全部分镜出片后自动把它们合成为一条成片，客户端领走合成后清掉 */
   autoConcatShots?: boolean;
   platform: 'douyin';
@@ -736,6 +1306,8 @@ export interface DouyinOperationView {
   model?: string;
   /** @description 供应商回报的生成进度百分比 */
   progress?: number;
+  /** @description 进度最后一次前进的时间（客户端合成用来判断卡住：心跳只刷新 `updatedAt`，进度前进才刷新它） */
+  progressAt?: Date;
   /** @description 节点供应商通道本次实际采用的生成方案（生成方式、参考图张数、实际 / 计划时长、是否压缩） */
   plan?: {
     referModel?: string;
@@ -864,6 +1436,8 @@ export interface DouyinStoreVisitLipSyncState extends DouyinStoreVisitLipSyncVie
  */
 export interface DouyinOperationEntity extends DouyinOperationView {
   _id: ObjectId;
+  /** 客户端合成卡住后被自动收成失败；之后没有新合成时仍接受补报完成 */
+  autoSettled?: boolean;
   lipSync?: DouyinStoreVisitLipSyncState;
   queue?: DouyinVideoQueueState;
   tenantId?: string;

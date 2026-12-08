@@ -25,9 +25,11 @@ import {
   MCP_ARTICLE_CONTENT_SCHEMA,
   TENANT_MCP_TOOLS,
   type TenantMcpDouyinToolName,
+  type TenantMcpDriveToolName,
   type TenantMcpToolName,
 } from '../tenant-mcp.tools.js';
 import { TenantMcpDouyinToolsService } from './tenant-mcp-douyin-tools.service.js';
+import { TenantMcpDriveToolsService } from './tenant-mcp-drive-tools.service.js';
 import { saveMcpImageFile } from './tenant-mcp-image.js';
 
 /** @keyword-en mcp-tool-execution, tenant-isolation */
@@ -43,6 +45,7 @@ export class TenantMcpToolsService {
     private readonly topics: XhsTopicRepositoryService,
     private readonly config: ConfigService,
     private readonly douyin: TenantMcpDouyinToolsService,
+    private readonly drive: TenantMcpDriveToolsService,
   ) {}
 
   /** @keyword-en mcp-library-check, tenant-isolation */
@@ -302,9 +305,11 @@ export class TenantMcpToolsService {
         name as TenantMcpDouyinToolName,
         raw,
       );
+    if (name.startsWith('memory_'))
+      return this.drive.execute(principal, name as TenantMcpDriveToolName, raw);
     const toolName = name as Exclude<
       TenantMcpToolName,
-      TenantMcpDouyinToolName
+      TenantMcpDouyinToolName | TenantMcpDriveToolName
     >;
     // 每个分支以自己的严格 schema 解析，不能通过附带 tenantId/userId 覆盖调用身份。
     switch (toolName) {

@@ -8,6 +8,8 @@
 
 **引用知识**：母选题可保存最多 10 个 `knowledgeIds`（[knowledge](../knowledge/module.md) 模块的知识条目，创建与 `PATCH` 都可改，传空数组清空，工作台列表原样返回）。生成子选题时前端在 `GenerateXhsTopicDto.knowledgeIds` 里带上母题的引用，`XhsTopicService` 调 `KnowledgeService.buildPromptSection` 把知识拼成 `<reference_knowledge>` 段放在用户要求之后；文章生成时 `XhsArticleGenerationService` 直接读母题 `knowledgeIds` 注入同样的段落。已删除或跨租户的知识自动跳过，没有可用知识时提示词不变。
 
+**按偏好出稿**：生成子选题时 `XhsTopicService` 注入成员本人的「文章生成」偏好，文章生成时 `XhsArticleGenerationService` 注入「文章生成」+「编辑习惯」偏好，都是调 [team-memory](../team-memory/module.md) 的 `MemoryPreferenceService.promptSection` 拿 `<member_preferences>` 段，放在引用知识之后。偏好来自成员个人目录「偏好」下的笔记（AI 按本人记录总结 + 本人写的「我的补充」），成员关了「按偏好出稿」、没有偏好笔记或读取出错时为空，提示词不变。`MemoryPreferenceService` 用 `@Optional()` 注入，模块导入 `TeamMemoryModule`。
+
 ## 文件清单 (File List)
 
 - `xhs-topic.module.ts` — NestJS 模块入口，装配后台鉴权、Agent、MCP、Todo、Canvas 生文配图、图库、文章库、工作流节点模型与选题服务。
@@ -75,7 +77,7 @@
 - `normalizeRequirementRecommendation(raw, options)` — 宽松归一模型提交的生成需求：单选先精确后唯一近似匹配候选，风格与关键词也接受分隔符串，越界值丢弃并记成问题 | keywords: 归一生成需求推荐, 宽松匹配候选, normalize-requirement-recommendation, lenient-option-match
 - `parseStructuredSubmission(message, name)` — 优先读取指定工具参数，兼容旧式函数调用与完整 JSON 正文，拒绝空内容、损坏 JSON 与非对象并附带停止原因 | keywords: 结构化交付解析, 空响应诊断, structured-submission-parser, empty-response-diagnostics
 - `createRequirementRecommendationHarness()` — 创建隔离模型与数据库的一键推荐测试环境，分别记录工具交付与纯 JSON 调用 | keywords: 推荐回归测试, 空响应重试, recommendation-regression, empty-response-retry
-- `XhsTopicService({ adminService, agentService, mcpAdapters, todoService, workflowModels, repository, knowledge })` — 编排模型推荐、工具写入内存候选并持久化 Todo | keywords: 选题生成服务, 内存候选, topic-generation-service, in-memory-candidates
+- `XhsTopicService({ adminService, agentService, mcpAdapters, todoService, workflowModels, repository, knowledge, behavior?, preferences? })` — 编排模型推荐、工具写入内存候选并持久化 Todo | keywords: 选题生成服务, 内存候选, topic-generation-service, in-memory-candidates
 - `XhsTopicService.submitStructured(input)` — 关闭思考并保留流式计费，默认强制工具交付且保留原始消息，兼容 JSON 正文，解析失败后的补发可切换纯 JSON 请求 | keywords: 一次结构化交付, 强制函数调用, single-structured-submit, forced-function-call
 - `XhsTopicService.recommendPrompt(parentTopicInput, scope)` — 根据母题经 `xhs_topic_prompt_submit` 一次提交可编辑的子选题提示词，失败或空内容时用稳定回退模板，模型取节点 `xhs-article/topic` | keywords: 推荐子选题提示词, 母题上下文, recommend-child-topic-prompt, parent-topic-context
 - `XhsTopicService.recommendArticleRequirements(topicId, options, scope)` — 读取子题、母题与文章风格，经工具提交并宽松归一，字段不合格带原因重试，解析失败则切换纯 JSON 补发，总共最多两次且保留安全部分结果 | keywords: 生成需求推荐, 选项安全过滤, requirement-recommendation, option-safe-normalization
@@ -132,10 +134,11 @@
 - `XhsTopicCleanupService.cleanupExpiredDrafts(tenantId, rule, now)` — 清空各成员超过保留期或超出数量上限、未入库且无生成任务运行的子题文章 | keywords: 清理过期草稿, 运行任务保护, 已入库保护, cleanup-expired-drafts, running-task-protection, stored-article-protection
 - `XhsTopicCleanupService.cleanupIdleMotherTopics(tenantId, rule, now)` — 删除各成员超过闲置期限或超出数量上限、未星标且没有已入库子题保护的母题 | keywords: 清理闲置母题, 已入库保护, 级联删除, cleanup-idle-mothers, stored-article-protection, cascade-delete
 - `XhsTopicCleanupService.runCleanupIfDue(now)` — 每小时检查每日门控并防止进程内重叠执行 | keywords: 每日清理门控, 防止重叠执行, daily-cleanup-gate, overlapping-run-guard
-- `XhsArticleGenerationService({ adminService, agentService, aiBillingService, mcpAdapters, todoService, repository, galleryService, canvasService, workflowModels, queue })` — 编排服务固定扣费、经 AI 生成排队服务 `xhs-article` 通道限制平台及租户并发、一次交付文章与生文图组工作流 | keywords: 文章生成服务, 内存文章, article-generation-service, in-memory-article
+- `XhsArticleGenerationService({ adminService, agentService, aiBillingService, mcpAdapters, todoService, repository, galleryService, canvasService, workflowModels, queue, knowledge, behavior?, preferences? })` — 编排服务固定扣费、经 AI 生成排队服务 `xhs-article` 通道限制平台及租户并发、一次交付文章与生文图组工作流 | keywords: 文章生成服务, 内存文章, article-generation-service, in-memory-article
 - `XHS_ARTICLE_ERROR_MESSAGES` — 文章生成失败码与前端可读中文原因的对照表 | keywords: 文章生成错误码, 失败原因文案, article-error-code, failure-reason-text
 - `XHS_MOTHER_IMAGE_RULE_LAYOUT` — 母题配图规则到固定版式的映射（默认 5 拼 1 竖 / 全拼图 / 全竖图），凑不齐不换版式 | keywords: 母题配图规则, 规则版式, mother-image-rule, rule-layout
-- `XHS_ARTICLE_TODO_RESOURCE_TYPE` — 生成 Todo 绑定子选题时使用的资源类型 | keywords: 生成任务关联资源, 子选题归位, generation-todo-resource, topic-binding
+- `XHS_ARTICLE_TODO_RESOURCE_TYPE` — 生成 Todo 绑定子选题时使用的资源类型（定义在 `xhs-article-todo.constants.ts`，服务里转出） | keywords: 生成任务关联资源, 子选题归位, generation-todo-resource, topic-binding
+- `XHS_ARTICLE_DEFAULT_PROMPTS` — 用户没写要求时的默认生文要求（新写 / 改写，`xhs-article-todo.constants.ts`），原样记进 Todo description；团队记忆历史整理靠它分辨要求是不是用户自己写的 | keywords: 生文默认要求, default-article-prompt
 - `XHS_ARTICLE_CHARGE_RESOURCE_TYPE` — 生成 Todo 上记录生文服务扣费单号的资源类型，进程中断时凭它找回 operationId 退点 | keywords: 扣费单号资源, 中断退点, charge-operation-resource, interrupted-refund
 - `XHS_ARTICLE_RUNTIME_MISS_LIMIT` — 定义持久化运行态缺失真实执行实例时的连续确认次数 | keywords: 异步存活确认, 连续查询, async-liveness-confirmation, consecutive-polls
 - `XHS_ARTICLE_SERVICE_CODE` — 将小红书生文工作流绑定到固定收费服务 | keywords: 生文服务编码, 服务计费, text-service-code, service-billing
@@ -406,3 +409,5 @@
 **并发排队**：文章任务经 [AI 生成排队](../generation-queue/module.md) 的 `xhs-article` 通道排队，全平台上限读平台信息 `xhsArticleGlobalConcurrencyLimit`（默认 4），租户上限读 `xhsArticleConcurrencyLimit`（默认 2）；`listGenerations` 每次轮询都会 `requestDrain`，后台调高上限后立即补位。排队逻辑原来写在本服务里，现在与抖音生成共用同一套机制、各自上限。
 
 **失败信息分层**：失败结果分三层下发——`error` 是失败码，`errorMessage` 是给用户看的短文案（Todo `abnormalReason` 同步写它），`errorDetail` 是原始明细（底层异常原文、生文不完整时模型的交付问题，截 2000 字）。模型输出解析失败、网络异常这类未知错误不再把异常原文当失败码，统一记为 `XHS_ARTICLE_GENERATION_FAILED`「文章生成失败，请稍后重试。」，原文进 `errorDetail` 与服务端错误日志（带堆栈）；工作台只展示 `errorMessage`，把 `errorDetail` 打到控制台并收录进运维上报。历史记录由 `readTodoFailure` 读取时按同一规则收敛，无需迁移数据。
+
+**行为埋点**：经 [behavior](../behavior/module.md) 记录（注入可选，记录失败不影响主流程）：候选生成完成记 `xhs.topic.candidates`（`XhsTopicService.generate`），入库记 `xhs.topic.accept`（`XhsTopicRepositoryService.createMany`，和同一 `sourceTodoId` 的候选对照得出没选的）；开始生成 / 改写记 `xhs.article.generate`，落库成功记 `xhs.article.generated`（AI 原稿快照，子选题上的文章之后会被改掉），失败记 `xhs.article.failed`（`XhsArticleGenerationService`）；`updateArticle` 记 `xhs.article.edit`（标题、正文、标签、配图数、手改画板数的前后快照，30 分钟内连续保存并成一条）。

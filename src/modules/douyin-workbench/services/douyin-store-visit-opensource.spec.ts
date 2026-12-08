@@ -7,6 +7,7 @@ import {
 import {
   buildStoreVisitH3Prompt,
   buildStoreVisitNativePrompt,
+  STORE_VISIT_H3_CAMERA_RULE,
   buildStoreVisitVideoTarget,
   DouyinStoreVisitService,
   storeVisitProviderOf,
@@ -132,15 +133,16 @@ describe('探店分段走自建 MiniMax-H3', () => {
     expect(chineseOutsideLines(prompt)).toBe(false);
     expect(prompt).toContain('Location: exactly the place in <Picture 1>.');
     expect(prompt).toContain(
-      '[0s-8s] One continuous shot: the camera slowly pushes in',
+      '[0s-8s] One continuous shot: the camera holds almost still with a very slight, slow push-in toward the main subject',
     );
+    expect(prompt).toContain(STORE_VISIT_H3_CAMERA_RULE);
     expect(prompt).toContain(
       'Audio: An off-screen narrator with exactly the voice, accent and tone of <Audio 1> (male voice, Northeastern Chinese accent) says in Mandarin Chinese, in a relaxed, natural conversational tone, clearly, completely and only once: "生日派对、朋友聚会、公司团建，一个包间全包了。"',
     );
     expect(prompt).toContain('<Audio 1> is only a voice sample');
   });
 
-  it('从脚本开始：H3 与数眼提示词不称门店、不加门店实拍的硬约束，改成宽松的画面约束', () => {
+  it('从脚本开始：H3 与数眼提示词不称门店，但画面同样只往图里收、不往图外扩', () => {
     const h3 = buildStoreVisitH3Prompt({
       ...promptBase,
       shot: 'broll',
@@ -149,7 +151,9 @@ describe('探店分段走自建 MiniMax-H3', () => {
     });
     expect(chineseOutsideLines(h3)).toBe(false);
     expect(h3).toContain('Short-form vertical video');
-    expect(h3).toContain('Scene: starts from <Picture 1>');
+    expect(h3).toContain('Scene: exactly what <Picture 1> shows');
+    expect(h3).toContain(STORE_VISIT_H3_CAMERA_RULE);
+    expect(h3).toContain('never passes through doors, curtains or openings');
     expect(h3).not.toContain('store');
     const native = buildStoreVisitNativePrompt({
       ...promptBase,
@@ -158,6 +162,8 @@ describe('探店分段走自建 MiniMax-H3', () => {
       scriptFirst: true,
     });
     expect(native).toContain(SCRIPT_FIRST_SCENE_RULES);
+    expect(SCRIPT_FIRST_SCENE_RULES).toContain('不穿过门洞、布帘或通道');
+    expect(SCRIPT_FIRST_SCENE_RULES).toContain('不露出原图以外的任何区域');
     expect(native).not.toContain(STORE_VISIT_REAL_SCENE_RULES);
     expect(native).not.toContain('门店');
     expect(

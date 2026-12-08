@@ -4,12 +4,17 @@
 
 ## 概述 (Overview)
 
-为每个租户开放多个 MCP 链接，每个链接可创建多把独立密钥，按工具名称分配权限。使用官方 MCP SDK 的无状态 Streamable HTTP，复用图库、文章库和小红书采集服务。后台入口为“后台管理 → MCP 接入”。已有 function-call/mcp 是连接外部 MCP 的客户端，本模块是向外提供业务工具的服务端。
+为每个租户开放多个 MCP 链接，每个链接可创建多把独立密钥，按工具名称分配权限。使用官方 MCP SDK 的无状态 Streamable HTTP，复用图库、文章库、小红书采集、抖音工作台与团队记忆（原团队网盘）服务。后台入口为“后台管理 → MCP 接入”。调用身份一律「谁生成用谁的」：管理员建的密钥用管理员本人身份；成员在团队记忆「接入 AI」里给自己生成个人链接（只开放团队记忆工具），bot 以成员本人身份读写团队记忆。已有 function-call/mcp 是连接外部 MCP 的客户端，本模块是向外提供业务工具的服务端。
 
 ## 文件清单 (File List)
 
 - `tenant-mcp.module.ts` — NestJS 业务模块装配。
-- `tenant-mcp.tools.ts` — 45 项工具定义（16 项图库与文章 + 29 项抖音工作台）、工具分组与 MCP 提示标记（`TENANT_MCP_TOOL_META`）、严格参数 schema、文章文件结构和 base64 校验。
+- `tenant-mcp.tools.ts` — 66 项工具定义（16 项图库与文章 + 29 项抖音工作台 + 21 项团队记忆）、工具分组与 MCP 提示标记（`TENANT_MCP_TOOL_META`）、严格参数 schema、文章文件结构和 base64 校验、带图片内容块的工具结果 `McpRichToolResult`。
+- `services/tenant-mcp-drive-tools.service.ts` — 团队记忆 21 项工具（`memory_` 开头，原 `drive_` 网盘工具已下线）的入参解析与分发（调用 netdisk 的 `DriveService`），身份取生成密钥的人（旧密钥指定过网盘身份时取指定成员）；读图片时缩略图作为 MCP image 内容返回。
+- `controller/drive-ai-links.controller.ts` — 团队记忆「接入 AI」接口 `api/v2/drive/ai-links`：成员生成/查看/重置/删除自己的个人链接，管理员查看全租户链接（不含密钥）、停用/恢复/删除某条、开关总开关。挂在网盘路径下，实现放在本模块（网盘模块不反向依赖 MCP）。
+- `controller/drive-ai-links.controller.spec.ts` — 「接入 AI」接口 supertest：成员链接生命周期与鉴权身份、参数校验、超管不能生成、管理员停用/总开关/跨租户。
+- `services/tenant-mcp-personal.spec.ts` — 个人链接（内存 Mongo 替身）：档位展开、身份与工具范围、只能动自己的链接、重置后旧密钥失效、管理员停用与总开关、成员停用或离开租户即失效、每人 10 条上限、并发首次生成只建一个系统入口、后台列表隐藏个人入口、普通入口上非管理员创建的密钥不能鉴权、权限边界。
+- `services/tenant-mcp-drive-tools.service.spec.ts` — 工具数与旧工具下线、身份取值、严格参数、base64 解码与大小限制、图片内容块、`memory_history` 带版本读正文、`memory_edit` 校验。
 - `entities/tenant-mcp.entity.ts` — 链接、密钥和认证作用域类型。
 - `controller/tenant-mcp.dto.ts` — 后台链接和密钥请求校验。
 - `controller/tenant-mcp-admin.controller.ts` — 后台管理 HTTP 入口与 CASL 权限声明。
@@ -23,7 +28,7 @@
 - `services/tenant-mcp-protocol.service.ts` — MCP 工具发现、调用、初始化使用说明、参数描述、标准协议错误与 HTTP 传输。
 - `services/tenant-mcp.service.spec.ts` — 密钥生命周期和管理作用域测试。
 - `services/tenant-mcp-tools.service.spec.ts` — 业务权限、租户隔离、上传和采集返回测试。
-- `services/tenant-mcp-protocol.service.spec.ts` — 官方客户端连接、全部 45 项工具说明、参数结构与提示标记（含抖音工具）、空权限列表、方法拼写、Accept 请求头、调用及 HTTP 鉴权集成测试。
+- `services/tenant-mcp-protocol.service.spec.ts` — 官方客户端连接、全部 66 项工具说明、参数结构与提示标记（含抖音与团队记忆工具）、空权限列表、方法拼写、Accept 请求头、调用及 HTTP 鉴权（含链接 `?key=`）、团队记忆图片内容块集成测试。
 
 ## 函数清单 (Function List)
 
@@ -37,26 +42,39 @@
 - `decodeMcpBase64(value,maxBytes)` — 严格解码 base64 并限制文件大小 | keywords: base64-validation, upload-limit
 - `TenantMcpService()` — 管理租户 MCP 链接和密钥 | keywords: tenant-mcp, key-management
 - `TenantMcpService.constructor(db,config)` — 初始化链接和密钥集合 | keywords: tenant-mcp, key-management
-- `TenantMcpService.onModuleInit()` — 创建租户时间线和密钥哈希唯一索引 | keywords: mcp-indexes, tenant-isolation
+- `TenantMcpService.onModuleInit()` — 创建租户时间线、密钥哈希唯一索引、每租户唯一的系统入口索引 `mcp_endpoint_purpose_unique` 与个人链接查询索引 | keywords: mcp-indexes, tenant-isolation
 - `TenantMcpService.scope(user,requested?)` — 限定管理员可操作的真实租户 | keywords: mcp-scope, tenant-isolation
 - `TenantMcpService.objectId(value)` — 校验外部对象标识 | keywords: mcp-id, input-validation
-- `TenantMcpService.requireEndpoint(tenantId,endpointId)` — 查询当前租户的链接或返回不存在 | keywords: mcp-endpoint, tenant-isolation
+- `TenantMcpService.requireEndpoint(tenantId,endpointId)` — 后台管理用的链接查找：不存在返回 404；成员个人链接的系统入口（`purpose`）一律拒绝 `MCP_PERSONAL_ENDPOINT`（在团队记忆管理页管理） | keywords: 后台链接查找, mcp-endpoint, tenant-isolation
 - `TenantMcpService.endpointView(endpoint)` — 返回链接名称、状态与连接地址 | keywords: mcp-endpoint-view, secret-redaction
 - `TenantMcpService.secretEncryptionKey()` — 按配置优先级解析可恢复密钥保存所用的加密密钥 | keywords: mcp-secret-key, encryption-config
 - `TenantMcpService.sealSecret(secret,scope)` — 保存可恢复凭证并在加密配置存在时绑定租户链接和密钥身份 | keywords: mcp-secret-storage, recoverable-secret
 - `TenantMcpService.revealSecret(key)` — 恢复完整密钥并校验其与认证哈希一致 | keywords: mcp-secret-recovery, hash-verification
 - `TenantMcpService.keyView(key)` — 向有权限的管理端返回完整密钥及权限且隐藏哈希和存储信封 | keywords: mcp-key-view, secret-redaction
-- `TenantMcpService.list(tenantId)` — 返回租户链接、密钥及工具目录 | keywords: mcp-list, key-management
+- `TenantMcpService.list(tenantId)` — 返回管理员手建的链接与密钥（带 `createdBy`）、本租户在职成员、工具目录；成员个人链接只给 `personal: {enabled, links}`（开关与数量） | keywords: MCP管理列表, mcp-list, key-management
 - `TenantMcpService.createEndpoint(tenantId,user,input)` — 创建租户的独立链接 | keywords: mcp-create-endpoint, key-management
 - `TenantMcpService.updateEndpoint(tenantId,endpointId,input)` — 修改链接名称或启用状态 | keywords: mcp-update-endpoint, key-management
 - `TenantMcpService.deleteEndpoint(tenantId,endpointId)` — 删除链接并级联撤销密钥 | keywords: mcp-delete-endpoint, key-revocation
 - `TenantMcpService.validatePermissions(permissions)` — 校验工具权限并去重：已下线的工具直接去掉（老密钥照样能改），其余不认识的名字报错 | keywords: 校验工具权限, 去掉已下线工具, mcp-permissions, input-validation
 - `TenantMcpService.expiry(value?)` — 校验未来过期时间或永久有效 | keywords: mcp-expiry, input-validation
-- `TenantMcpService.createKey(tenantId,endpointId,user,input)` — 生成随机密钥并保存认证哈希及可恢复凭证 | keywords: mcp-create-key, recoverable-secret
+- `TenantMcpService.createKey(tenantId,endpointId,user,input)` — 生成随机密钥并保存认证哈希及可恢复凭证；网盘身份就是创建人，不能替别人生成 | keywords: 管理员建密钥, mcp-create-key, recoverable-secret
 - `TenantMcpService.rotateKey(tenantId,endpointId,keyId)` — 显式重新生成密钥并保留权限有效期和启用状态 | keywords: mcp-rotate-key, recoverable-secret
-- `TenantMcpService.updateKey(tenantId,endpointId,keyId,input)` — 修改权限、有效期、名称或启用状态 | keywords: mcp-update-key, tool-permission
+- `TenantMcpService.updateKey(tenantId,endpointId,keyId,input)` — 修改权限、有效期、名称或启用状态；`driveMemberId` 只接受 null（旧密钥改回创建人），传别的值报 `MCP_DRIVE_MEMBER_RETIRED` | keywords: mcp-update-key, tool-permission
 - `TenantMcpService.deleteKey(tenantId,endpointId,keyId)` — 立即撤销密钥 | keywords: mcp-delete-key, key-revocation
-- `TenantMcpService.authenticate(endpointId,authorization?)` — 验证链接、密钥、有效期、租户与创建者身份 | keywords: mcp-auth, tenant-isolation
+- `TenantMcpService.authenticate(endpointId,authorization?)` — 验证链接、密钥、有效期、租户与创建者身份：管理员密钥的创建人必须仍是本租户管理员且不在系统入口上；个人链接的创建人必须仍是本租户在职成员且在系统入口上，工具按档位实时展开、网盘身份固定为创建人 | keywords: MCP鉴权, 调用身份, mcp-auth, tenant-isolation
+- `personalPermissions(access)` — 个人链接档位展开成团队记忆工具名：`read` 只含只读的 `memory_` 工具（8 项），`write` 含全部 `memory_` 工具；认证时实时展开，新增工具自动生效 | keywords: 个人链接权限, 团队记忆工具档位, 网盘工具档位, personal-link-permissions
+- `TenantMcpService.personalTenant(user)` — 个人链接只给租户成员，平台超管（不属于租户）报 `MCP_PERSONAL_MEMBER_ONLY` | keywords: 个人链接租户, personal-link-tenant
+- `TenantMcpService.personalAdminScope(user,requested?)` — 管理个人链接的租户范围：租户管理员锁本租户，平台超管必须指定租户，操作员报 `MCP_ADMIN_REQUIRED` | keywords: 个人链接管理范围, personal-link-admin-scope
+- `TenantMcpService.personalEndpoint(tenantId,createdBy?)` — 取本租户的个人链接系统入口（`purpose: 'drive-personal'`）；传 createdBy 时不存在就建，并发重复建时复用已有的 | keywords: 个人链接入口, personal-link-endpoint
+- `TenantMcpService.personalView(key,withSecret)` — 个人链接视图，密钥只在本人查看时带上 | keywords: 个人链接视图, personal-link-view
+- `TenantMcpService.personalTools(access)` — 档位对应的工具名、标题与说明（界面拼接入提示词用） | keywords: 档位工具说明, personal-link-tools
+- `TenantMcpService.personalList(user)` — 我的个人链接：总开关、MCP 地址、我的链接（含密钥）、本人信息与两个档位的工具说明 | keywords: 我的AI链接, personal-link-list
+- `TenantMcpService.personalCreate(user,input)` — 生成自己的个人链接（每人最多 10 条，总开关关闭时报 `MCP_PERSONAL_DISABLED`） | keywords: 生成AI链接, personal-link-create
+- `TenantMcpService.personalRotate(user,keyId)` / `personalDelete(user,keyId)` — 重置（旧链接立即失效）/ 删除自己的链接，动别人的报 `MCP_KEY_NOT_FOUND` | keywords: 重置AI链接, 删除AI链接, personal-link-rotate
+- `TenantMcpService.personalAdminList(tenantId)` — 管理员看全租户成员的个人链接（不含密钥），带生成人姓名与是否仍在职 | keywords: 成员AI链接列表, personal-link-admin-list
+- `TenantMcpService.personalAdminSettings(tenantId,user,input)` — 总开关「允许成员生成个人 AI 链接」：关闭后全部个人链接立即失效、也不能新建，重新打开即恢复 | keywords: 个人链接总开关, personal-link-switch
+- `TenantMcpService.personalAdminUpdate(tenantId,keyId,input)` / `personalAdminDelete(tenantId,keyId)` — 管理员停用/恢复、删除某条成员链接（成员本人不能自己恢复） | keywords: 停用成员链接, personal-link-admin-toggle
+- `DriveAiLinksController` — `GET/POST api/v2/drive/ai-links`、`POST :keyId/rotate`、`POST :keyId/delete`（成员自己的链接）；`GET admin`、`PATCH admin/settings`、`PATCH admin/:keyId`、`POST admin/:keyId/delete`（管理员）。后台 JWT + CASL `Netdisk`，zod 校验失败报 `MCP_INVALID_INPUT：…` | keywords: 网盘AI链接接口, drive-ai-links-controller
 - `TenantMcpToolsService()` — 适配现有业务能力为 MCP 工具 | keywords: mcp-tool-execution, tenant-isolation
 - `TenantMcpToolsService.constructor(db,libraries,articles,gallery,crawl,topics,config,douyin)` — 注入业务与存储服务及抖音工具分发服务 | keywords: mcp-tool-execution, tenant-isolation
 - `TenantMcpToolsService.requireLibrary(principal,id)` — 强制验证文章库租户归属 | keywords: mcp-library-check, tenant-isolation
@@ -71,6 +89,9 @@
 - `TenantMcpToolsService.prepareCrawlTarget(principal,articleId)` — 为已发布且无选题绑定的文章补建监控并清理并发冗余选题 | keywords: mcp-crawl-binding, published-article
 - `TenantMcpToolsService.recentData(principal,input)` — 查询文章近期数据或指定抓取运行结果 | keywords: mcp-recent-data, crawl-result
 - `TenantMcpToolsService.execute(principal,name,raw)` — 校验工具权限与参数后分发业务调用，`douyin_` 开头的工具转交 `TenantMcpDouyinToolsService` | keywords: mcp-tool-execution, tool-permission
+- `TenantMcpDriveToolsService.execute(principal,name,raw)` — 团队记忆工具分发：身份取 `principal.driveMemberId`（生成密钥的人；旧密钥指定过网盘身份时为指定成员），入参用各自严格 schema 解析，不接受租户或用户；`memory_read` 返回图片时包成 `McpRichToolResult`；`memory_history` 带 `version` 时读那一版正文 | keywords: 团队记忆MCP工具, 网盘MCP工具, 网盘身份, drive-mcp-tools, drive-identity
+- `mcpAuthorizationOf(req)` — 取 MCP 凭证：优先 `Authorization: Bearer`，没有时接受链接里的 `?key=tmcp_…`，统一成 Bearer 形式；工具发现与调用时据此重新认证 | keywords: MCP凭证来源, 链接带密钥, mcp-credential-source, key-in-url
+- `McpRichToolResult(data,images)` — 带图片内容块的工具结果：`data` 照常作为文本与结构化结果，`images` 追加为 MCP image 内容 | keywords: 带图片的工具结果, rich-tool-result, image-content
 - `TenantMcpDouyinToolsService()` — 抖音工作台 MCP 工具的分发：每个工具用自己的严格 schema 解析入参，身份只取密钥（租户 + 密钥创建人），交给 `DouyinWorkbenchAgentService` 完成一步并落库；返回里站内相对地址补成可访问的完整地址 | keywords: 抖音MCP工具, 工具分发, douyin-mcp-tools, tool-dispatch
 - `TenantMcpDouyinToolsService.constructor(agent,config)` — 注入抖音工作台编排服务与配置（补完整地址用） | keywords: 抖音MCP工具依赖, 编排服务, douyin-mcp-dependencies, agent-service
 - `TenantMcpDouyinToolsService.absolute(value)` — 把返回里 `url` 字段的站内相对地址补成带 APP_URL 的完整地址，其余原样 | keywords: 补完整地址, 站内地址, absolute-urls, site-relative-url
@@ -78,8 +99,8 @@
 - `TenantMcpDouyinToolsService.run(principal,name,raw)` — 按工具名分发到编排服务的对应一步 | keywords: 抖音工具分支, 编排一步, douyin-tool-switch, agent-step
 - `CreateMcpEndpointDto()` — 校验链接创建请求 | keywords: mcp-endpoint-dto, input-validation
 - `UpdateMcpEndpointDto()` — 校验链接更新请求 | keywords: mcp-endpoint-dto, input-validation
-- `CreateMcpKeyDto()` — 校验密钥创建请求 | keywords: mcp-key-dto, input-validation
-- `UpdateMcpKeyDto()` — 校验密钥更新请求 | keywords: mcp-key-dto, input-validation
+- `CreateMcpKeyDto()` — 校验密钥创建请求（不再接受网盘身份） | keywords: mcp-key-dto, input-validation
+- `UpdateMcpKeyDto()` — 校验密钥更新请求；`driveMemberId` 只能传 null | keywords: mcp-key-dto, input-validation
 - `TenantMcpAdminController()` — 提供后台链接和密钥管理入口 | keywords: mcp-admin, key-management
 - `TenantMcpAdminController.constructor(service)` — 注入管理服务 | keywords: mcp-admin, key-management
 - `TenantMcpAdminController.user(req)` — 获取当前管理员身份 | keywords: mcp-admin-scope, tenant-isolation
@@ -167,6 +188,7 @@
 - `TenantMcpSecretEnvelope` — 可恢复凭证信封，支持 AES-256-GCM 或未配置加密时的明文形式。
 - `TenantMcpPrincipal` — 由密钥认证得到的租户及工具权限。
 - `TenantMcpToolName` — 固定工具名称联合类型。
+- `TenantMcpDriveToolName` — 团队记忆工具名（`memory_` 开头），由 `TenantMcpDriveToolsService` 分发 | keywords: 团队记忆工具名, 网盘工具名, drive-tool-name
 - `TenantMcpDouyinToolName` — 抖音工作台工具名（`douyin_` 开头），由 `TenantMcpDouyinToolsService` 分发 | keywords: 抖音工具名, 工具分发, douyin-tool-name, tool-dispatch
 - `TenantMcpRequest` — 注入 MCP 作用域的 HTTP 请求。
 
@@ -203,6 +225,16 @@ MCP 入口 `POST /api/mcp/:endpointId` 使用独立的 `Authorization: Bearer tm
 | douyin_store_visit_*（统一出片流程）              | 选起点（`set_start`）、选门店、AI 写脚本、生成台词、音色库、定出镜人物音色、AI 配场景（从门店开始）、从图库配画面 / AI 生成画面（从脚本开始）、启动 AI 导演一段一段出片或整条一次出（`full`）、单段重做、暂停 / 继续 / 重做（`douyin_store_visit_pipeline`） |
 | douyin_storyboard_children_generate / _drafts_confirm / douyin_generation_jobs | 生成候选脚本（带起点 `start`）、查任务、确认候选；旧分镜的重新生成分镜、单镜配图与分镜出片已下线，旧分镜脚本被任一工具操作时自动转成统一流程 |
 | douyin_video_merge                                | 打开全部出片后自动拼接，由桌面端完成                                    |
+| memory_overview / memory_tags                     | 我是谁、我的个人目录、哪些目录可写、笔记数、容量与用法；标签列表（带用途与文件数） |
+| memory_search                                     | 关键词搜全文（带命中片段），可叠加标签 all/any、笔记类型、路径前缀、成员、类别、时间 |
+| memory_list / memory_read / memory_context        | 列目录；读笔记（版本号、属性、出链、反链）/ 附件缩略图或链接；顺着双链展开 1–2 步找相关记忆 |
+| memory_write / memory_edit / memory_append        | 整篇写（已存在要带 baseVersion，防覆盖）、查找替换、追加到末尾或某个标题下 |
+| memory_history / memory_restore                   | 版本列表或某一版正文（含已删除笔记）；恢复到某一版（删除的按原路径重建） |
+| memory_move / memory_delete / memory_mkdir        | 移动改名（引用它的 [[链接]] 自动改写）、删除（非空需 recursive）、建目录 |
+| memory_set_access / memory_update_meta            | 个人目录里的目录或笔记设为团队 / 个人；批量加减标签与改摘要（笔记改 frontmatter） |
+| memory_attach_base64 / memory_attach_from_url     | 附件 ≤10MB base64、公网链接 ≤1GB（防 SSRF） |
+| memory_attach_begin / memory_attach_commit        | 大附件 ≤1GB：签发 OSS 表单直传或本地 PUT 地址与 curl 命令，上传后核对大小登记 |
+| memory_download_url                               | 附件签名下载链接 |
 
 “发布文章”表示存入文章库待扫码发布，不直接发布到外部平台。普通列表和详情不返回扫码 token、文章租约 token、密钥哈希、图库向量或服务器文件路径；二维码能力必须单独授权。
 
@@ -217,3 +249,10 @@ MCP 入口 `POST /api/mcp/:endpointId` 使用独立的 `Authorization: Bearer tm
 抖音工作台工具（`douyin_*`）：作用域固定为密钥的租户与创建人（`principal.userId` 与抖音工作台的 `String(user._id)` 同口径），由 `TenantMcpDouyinToolsService` 解析后交给抖音模块的 `DouyinWorkbenchAgentService`，每一步做完即落库、规则与桌面端一致。出片、AI 写作、归类、配图等工具在说明里写明会产生费用；出片与拼接是异步的，用 `douyin_topic_get` 轮询。同点位尾帧续段、统一音色与拼接成片仍要密钥创建人的账号在桌面端打开「视频制作」页（该页每 20 秒静默刷新并在窗口回到前台时立刻刷新，能接手 MCP 发起的任务）；所以建密钥的租户管理员要和使用桌面端的是同一账号。发布到抖音、抓取数据这类对外动作暂不开放。工具分组与只读 / 破坏性 / 访问外部平台的提示标记统一写在 `TENANT_MCP_TOOL_META`，后台「MCP 接入」按组勾选权限。
 
 分镜与探店合并：抖音工具按统一出片流程重组，新增 `douyin_store_visit_set_start`、`douyin_store_visit_pick_pictures`、`douyin_store_visit_generate_pictures`，`douyin_store_visit_generate` 加 `full`（整条一次出），候选脚本工具带 `start`；下线 `douyin_storyboard_generate`、`douyin_storyboard_shot_image`、`douyin_storyboard_shot_video`（`TENANT_MCP_RETIRED_TOOLS`）。迁移 `migrations/20261110000000-unify-douyin-mcp-tools.js` 给原来有 `douyin_store_visit_match_scenes` 或 `douyin_storyboard_shot_image` 的密钥加上三个新工具，并从所有密钥去掉已下线的工具；之后新建或修改密钥要在后台勾选新工具。
+
+团队记忆工具（`memory_*`，2026-12-07 起替换原 `drive_*` 网盘工具；迁移 `20261207000000-team-memory-notes.js` 把管理员密钥上的旧工具换成对应的新工具，旧名列在 `TENANT_MCP_RETIRED_TOOLS`）：由 `TenantMcpDriveToolsService` 交给 netdisk 模块的 `DriveService`（规则见 `../netdisk/module.md`「团队记忆」「记忆笔记」）。身份规则是「谁生成用谁的」：
+- 管理员在后台「MCP 接入」建的密钥，网盘身份就是创建它的管理员本人（管理员身份可写所有成员目录）；不能再给密钥指定别人的网盘身份（2026-11-30 起）。之前指定过的旧密钥照常生效，后台标出「网盘身份是旧版指定的某某，不是创建人」，可一键改回创建人；被指定的成员停用后网盘工具返回 `DRIVE_MEMBER_UNAVAILABLE`。
+- 成员个人网盘链接：成员（含管理员自己）在团队记忆「接入 AI」里生成，存成 `personal: true` 的密钥，挂在本租户自动创建的系统入口（`purpose: 'drive-personal'`，每租户一个，后台「MCP 接入」列表不显示、不能改删）上。身份固定是生成人，工具按档位 `access`（`read` 只读 9 项 / `write` 全部团队记忆工具）在认证时实时展开，存的 `permissions` 只作记录。密钥只有本人能看（可再次复制）；管理员只看到谁生成了哪条、档位、状态和最近使用，能停用/恢复、删除某条，或关掉总开关（系统入口 `enabled=false`，全部个人链接立即 401，重新打开即恢复）。生成人停用、删除或离开租户后链接立即失效。每人最多 10 条。
+团队记忆工具可写个人目录以外的团队区域、身份本人的个人目录和成员设为团队的目录（管理员身份可写全部），其他成员的个人内容只读。错误消息格式为 `DRIVE_XXX：中文说明` / `NOTE_XXX：中文说明`，说明里写了原因与下一步，原样返回给模型。`memory_read` 读图片时在文本结果之外追加 MCP `image` 内容块，结构化结果里不放 base64。`memory_data`（只读，2026-12-08 起）把 `![[data:类型/ID]]` 引用解析成本租户的业务数据卡片（脚本 / 选题 / 文章 / 视频的标题、归属人、状态、开头、成片、发布链接与最新表现数据），由 team-memory 模块的 `MemoryDataService` 提供（见 `../team-memory/module.md`）。管理列表返回 `members`（本租户在职成员，用来显示密钥创建人与旧版网盘身份的名字）；密钥权限上限由 32 放宽到 128（工具总数已超过 32）。
+
+链接带密钥：填不了请求头的客户端（如网页版 ChatGPT / Claude 自定义连接器）可把地址填成 `/api/mcp/:endpointId?key=tmcp_…`，守卫把它统一成 Bearer 凭证，后续工具发现与调用沿用同一凭证。请求头与 `?key=` 同时存在时以请求头为准。链接本身等于密码，可能出现在代理或访问日志里，泄露后在后台重新生成密钥即可让旧链接失效。

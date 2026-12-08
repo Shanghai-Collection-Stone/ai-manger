@@ -183,3 +183,5 @@ Article-Library
 二维码内容由文章库 `pushConfig.qrToken` 驱动，管理端可懒生成 token。默认二维码内容是包含 `token` 与 `articleLibraryId` 的 JSON 字符串；配置 `ARTICLE_LIBRARY_XHS_QR_SHORT_LINK` 或兼容环境变量时，会解析小红书短链落地 URL 并改写 miniapp qrcode 的 `p` 参数。
 
 **按租户设置的自动清理**：[xhs-topic](../xhs-topic/module.md) 的每日清理在租户开启「文章库文章」清理后，经 `listPublishedTenantIds` / `listPublishedForCleanup` / `countByTenant` 读取候选，只删除超过保留期或超出租户数量上限的已发布文章（数量按租户全部文章合计，未发布与租约中的不删），删除走 `delete` 以同步停止抓取调度。这三个方法在无租户时只匹配无租户文章，不像管理端接口那样放开到全部租户。
+
+**行为埋点**：经 [behavior](../behavior/module.md) 记录（文章的 `userId` 是用户名，埋点时按用户名换算成用户 ID）：`create` 记 `xhs.article.save`（终稿快照），`updatePublishStatus` 状态变化时记 `xhs.article.publish`，`delete` 删除后记 `xhs.article.delete`（硬删除前的标题与发布状态）。

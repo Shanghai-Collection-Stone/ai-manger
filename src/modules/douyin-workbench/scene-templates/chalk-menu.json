@@ -1,0 +1,38 @@
+{
+  "name": "黑板菜单",
+  "description": "墨绿黑板底带粉笔灰，居中粉笔手写标题，照片装在木框里，黄色价签贴纸、手绘星星和波浪线，像餐厅门口的今日推荐黑板",
+  "suits": ["餐厅", "咖啡", "面包", "小酒馆", "早午餐", "西餐", "甜品", "今日推荐"],
+  "scriptHint": "标题像黑板上手写的今日推荐，亲切、带点俏皮，可以直接写菜名；小字像店员写的一句推荐语",
+  "order": 140,
+  "base": "cinema",
+  "tone": "light",
+  "transition": { "type": "fade", "duration": 0.45 },
+  "colors": { "board": "#263A30", "chalk": "#F2F1EA", "chalkyellow": "#F7D774", "chalkpink": "#F4A6A6", "wood": "#8A5A3C" },
+  "background": { "color": "board", "pattern": "dots", "patternColor": "chalk", "patternAlpha": 0.06, "gap": 26 },
+  "window": {
+    "side": 96, "gap": 80, "bottom": 1410, "fit": "fit", "maxRatio": 1.35, "center": true,
+    "card": { "color": "wood", "inset": 14, "foot": 0, "shadow": true }
+  },
+  "title": { "font": "hand", "max": 128, "top": 212, "step": 146, "side": 70, "align": "center", "fill": "chalk", "spacing": 0.04 },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "hand", "size": 32, "color": "chalkyellow", "spacing": 0.08, "maxWidth": 420,
+      "at": "canvas-top-center", "align": "top-center", "dy": 92, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 20, "color": "chalk", "alpha": 0.7, "spacing": 0.32,
+      "at": "title-below", "dy": 20, "delay": 0.4 },
+    { "kind": "sticker", "text": "No.{no} {label}", "font": "hand", "size": 26, "color": "board", "fill": "chalkyellow", "radius": 6, "tilt": -5,
+      "at": "window-top-left", "align": "center", "dx": 40, "dy": 4, "delay": 0.6, "enter": "rise" },
+    { "kind": "text", "text": "{caption}", "font": "hand", "size": 34, "color": "chalk", "spacing": 0.04, "maxWidth": 860,
+      "at": "card-bottom-center", "align": "top-center", "dy": 30, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "squiggle", "size": 110, "height": 26, "color": "chalk", "strokeWidth": 4, "at": "canvas-top-center", "align": "top-right", "dx": -230, "dy": 104, "delay": 0.05 },
+    { "kind": "squiggle", "size": 110, "height": 26, "color": "chalk", "strokeWidth": 4, "at": "canvas-top-center", "align": "top-left", "dx": 230, "dy": 104, "delay": 0.05 },
+    { "kind": "star", "size": 56, "color": "chalkyellow", "at": "title-end", "dx": 10, "dy": -16, "delay": 0.35 },
+    { "kind": "heart", "size": 52, "color": "chalkpink", "tilt": 12, "at": "card-bottom-right", "align": "center", "dx": -24, "dy": -24, "delay": 0.9 },
+    { "kind": "sparkle", "size": 44, "color": "chalk", "at": "canvas-top-left", "align": "center", "dx": 92, "dy": 250, "delay": 0.3 }
+  ],
+  "tag": { "kind": "sticker", "text": "No.{no} {brand}", "font": "hand", "size": 28, "color": "board", "fill": "chalk", "radius": 6,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "hand", "size": 32, "color": "board", "fill": "chalkyellow", "radius": 6 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "hand", "size": 24, "color": "board", "fill": "chalk", "radius": 6 }
+}

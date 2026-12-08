@@ -1,0 +1,44 @@
+{
+  "name": "复古录像带",
+  "description": "暗色扫描线底，照片裁成 4:3 老电视画幅，胖字标题带红青错位重影，PLAY 与频道号、红点 REC，复古、好玩、有年代感",
+  "suits": ["vlog", "怀旧", "游戏厅", "KTV", "夜生活", "复古", "小酒馆", "街头"],
+  "scriptHint": "标题像录像带标签或老电视节目名，带点年代梗；小字像随手录下的一句旁白",
+  "order": 110,
+  "base": "vlog",
+  "tone": "light",
+  "transition": { "type": "fadeblack", "duration": 0.45 },
+  "colors": { "tape": "#16151A", "vhsred": "#FF2E4D", "vhscyan": "#2EE6E6", "screen": "#F4F1EA" },
+  "background": { "color": "tape", "pattern": "lines", "patternColor": "screen", "patternAlpha": 0.06, "gap": 16 },
+  "window": { "side": 64, "gap": 90, "bottom": 1420, "fit": "fit", "maxRatio": 1.34, "center": false },
+  "title": {
+    "font": "chunky", "max": 136, "top": 220, "step": 148, "side": 64, "align": "left",
+    "fill": "screen", "stroke": "vhscyan", "strokeWidth": 3,
+    "shadow": { "dx": 9, "dy": 0, "color": "vhsred", "alpha": 0.95 }, "spacing": 0.03
+  },
+  "page": [
+    { "kind": "text", "text": "PLAY", "font": "bold", "size": 34, "color": "screen", "spacing": 0.14,
+      "at": "canvas-top-left", "dx": 64, "dy": 84, "delay": 0 },
+    { "kind": "text", "text": "CH {no}", "font": "bold", "size": 34, "color": "screen", "spacing": 0.14,
+      "at": "canvas-top-right", "align": "top-right", "dx": -64, "dy": 84, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "bold", "size": 22, "color": "vhscyan", "spacing": 0.3,
+      "at": "title-below", "dx": 2, "dy": 16, "delay": 0.4 },
+    { "kind": "text", "text": "REC", "font": "bold", "size": 26, "color": "vhsred", "spacing": 0.16,
+      "at": "window-top-right", "align": "top-right", "dx": -28, "dy": 26, "delay": 0.5 },
+    { "kind": "sticker", "text": "{caption}", "font": "bold", "size": 30, "color": "tape", "fill": "screen", "radius": 0, "maxWidth": 860,
+      "at": "window-bottom-left", "align": "top-left", "dx": 0, "dy": 30, "delay": 0.7, "enter": "rise" },
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 20, "color": "screen", "alpha": 0.7, "spacing": 0.2,
+      "at": "window-bottom-right", "align": "top-right", "dx": 0, "dy": 104, "delay": 0.8 }
+  ],
+  "decorations": [
+    { "kind": "circle", "size": 22, "color": "vhsred", "at": "window-top-right", "align": "top-right", "dx": -100, "dy": 31, "delay": 0.5 },
+    { "kind": "line", "size": 36, "height": 10, "color": "vhsred", "at": "canvas-top-left", "dx": 64, "dy": 142, "delay": 0.1 },
+    { "kind": "line", "size": 36, "height": 10, "color": "vhscyan", "at": "canvas-top-left", "dx": 104, "dy": 142, "delay": 0.1 },
+    { "kind": "line", "size": 36, "height": 10, "color": "screen", "at": "canvas-top-left", "dx": 144, "dy": 142, "delay": 0.1 },
+    { "kind": "line", "size": 420, "height": 3, "color": "vhscyan", "alpha": 0.55, "at": "window-bottom-left", "align": "bottom-left", "dx": 0, "dy": -70, "delay": 0.6 },
+    { "kind": "line", "size": 260, "height": 2, "color": "vhsred", "alpha": 0.55, "at": "window-bottom-left", "align": "bottom-left", "dx": 120, "dy": -62, "delay": 0.6 }
+  ],
+  "tag": { "kind": "text", "text": "PLAY  CH {no}", "font": "bold", "size": 36, "color": "screen", "stroke": "tape", "strokeWidth": 5, "spacing": 0.12,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "bold", "size": 30, "color": "screen", "fill": "vhsred", "radius": 0 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "bold", "size": 22, "color": "screen", "fill": "tape", "radius": 0 }
+}

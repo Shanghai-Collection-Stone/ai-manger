@@ -173,6 +173,7 @@ describe('VideoLibraryController (HTTP)', () => {
     expect(videos.remove).toHaveBeenCalledWith({
       ids: [7],
       tenantId: 'tenant-1',
+      username: 'alice',
     });
   });
 

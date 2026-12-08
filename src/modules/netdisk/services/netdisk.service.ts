@@ -17,6 +17,8 @@ import type {
 } from '../entities/netdisk.entity.js';
 import { NETDISK_AUDIT_ACTIONS } from '../constants/netdisk-audit.constants.js';
 import { NetdiskStorageService } from './netdisk-storage.service.js';
+import { DriveService } from './drive.service.js';
+import { driveKindOf } from './drive-path.js';
 
 /**
  * @description 节点作用域(租户级或工作区级)
@@ -45,6 +47,7 @@ export class NetdiskService {
     private readonly storage: NetdiskStorageService,
     private readonly workspaceService: WorkspaceService,
     private readonly auditLogService: AuditLogService,
+    private readonly drive: DriveService,
   ) {
     this.nodes = db.collection<DiskNodeEntity>('disk_nodes');
     this.roots = db.collection<DiskRootEntity>('disk_roots');
@@ -129,9 +132,15 @@ export class NetdiskService {
       { $set: { capacityBytes: capacity, updatedAt: new Date() } },
       { returnDocument: 'after' },
     );
-    await this.audit(currentUser, NETDISK_AUDIT_ACTIONS.rootUpdate, 'disk_root', tenantId, {
-      capacityBytes: capacity,
-    });
+    await this.audit(
+      currentUser,
+      NETDISK_AUDIT_ACTIONS.rootUpdate,
+      'disk_root',
+      tenantId,
+      {
+        capacityBytes: capacity,
+      },
+    );
     return res ?? root;
   }
 
@@ -167,6 +176,15 @@ export class NetdiskService {
   ): Promise<DiskNodeEntity> {
     const tenantId = this.resolveTenant(currentUser, input.tenantId);
     await this.assertScope(tenantId, input);
+    // 租户级节点维护路径与归属，并按团队网盘规则校验父目录可写(他人个人目录只读)
+    const drive = input.workspaceId
+      ? null
+      : await this.drive.prepareRestChild(
+          currentUser,
+          tenantId,
+          input.parentId,
+          input.name,
+        );
     const now = new Date();
     const doc: DiskNodeEntity = {
       _id: new ObjectId(),
@@ -174,17 +192,30 @@ export class NetdiskService {
       workspaceId: input.workspaceId ?? null,
       parentId: input.parentId ?? null,
       type: 'folder',
-      name: input.name.trim(),
+      name: drive?.name ?? input.name.trim(),
+      ...(drive
+        ? {
+            path: drive.path,
+            ownerUserId: drive.ownerUserId,
+            ...(drive.access ? { access: drive.access } : {}),
+          }
+        : {}),
       sizeBytes: 0,
       createdBy: String(currentUser._id),
       createdAt: now,
       updatedAt: now,
     };
     await this.nodes.insertOne(doc);
-    await this.audit(currentUser, NETDISK_AUDIT_ACTIONS.folderCreate, 'disk_node', String(doc._id), {
-      name: doc.name,
-      workspaceId: input.workspaceId,
-    });
+    await this.audit(
+      currentUser,
+      NETDISK_AUDIT_ACTIONS.folderCreate,
+      'disk_node',
+      String(doc._id),
+      {
+        name: doc.name,
+        workspaceId: input.workspaceId,
+      },
+    );
     return doc;
   }
 
@@ -199,10 +230,20 @@ export class NetdiskService {
     scope: NodeScope,
   ): Promise<DiskNodeEntity> {
     const size = file.size;
+    const originalName = this.decodeOriginalName(file.originalname);
     let tenantId: string;
+    let drive: Awaited<ReturnType<DriveService['prepareRestChild']>> | null =
+      null;
     try {
       tenantId = this.resolveTenant(currentUser, scope.tenantId);
       await this.assertScope(tenantId, scope);
+      if (!scope.workspaceId)
+        drive = await this.drive.prepareRestChild(
+          currentUser,
+          tenantId,
+          scope.parentId,
+          originalName,
+        );
       await this.assertCapacity(tenantId, scope.workspaceId, size);
     } catch (error) {
       await this.cleanupUploaded(file);
@@ -216,7 +257,17 @@ export class NetdiskService {
       workspaceId: scope.workspaceId ?? null,
       parentId: scope.parentId ?? null,
       type: 'file',
-      name: this.decodeOriginalName(file.originalname),
+      name: drive?.name ?? originalName,
+      ...(drive
+        ? {
+            path: drive.path,
+            ownerUserId: drive.ownerUserId,
+            ...(drive.access ? { access: drive.access } : {}),
+            linkKey: drive.linkKey,
+            kind: driveKindOf(drive.name, file.mimetype),
+            storageProvider: 'local' as const,
+          }
+        : {}),
       sizeBytes: size,
       storageKey: this.storage.storageKeyOf(file.path),
       mimeType: file.mimetype,
@@ -226,11 +277,24 @@ export class NetdiskService {
     };
     await this.nodes.insertOne(doc);
     await this.reserveUsage(tenantId, scope.workspaceId, size);
-    await this.audit(currentUser, NETDISK_AUDIT_ACTIONS.fileUpload, 'disk_node', String(doc._id), {
-      name: doc.name,
-      sizeBytes: size,
-      workspaceId: scope.workspaceId,
-    });
+    // 团队记忆：补解析等着它的链接，.md 正文搬进库成为笔记
+    if (drive)
+      await this.drive
+        .afterRestCreated(currentUser, doc)
+        .catch((error) =>
+          console.error('[Netdisk] afterRestCreated failed:', error),
+        );
+    await this.audit(
+      currentUser,
+      NETDISK_AUDIT_ACTIONS.fileUpload,
+      'disk_node',
+      String(doc._id),
+      {
+        name: doc.name,
+        sizeBytes: size,
+        workspaceId: scope.workspaceId,
+      },
+    );
     return doc;
   }
 
@@ -242,12 +306,18 @@ export class NetdiskService {
   async getFileForDownload(
     currentUser: AdminUserEntity,
     id: string,
-  ): Promise<{ node: DiskNodeEntity; absPath: string }> {
+  ): Promise<{ node: DiskNodeEntity; absPath?: string; redirectUrl?: string }> {
     const node = await this.nodes.findOne({ _id: this.toId(id) });
     if (!node || node.type !== 'file' || !node.storageKey) {
       throw new NotFoundException('FILE_NOT_FOUND');
     }
     this.assertTenant(currentUser, node.tenantId);
+    // MCP 上传的文件可能存在 OSS 上，跳转到短时签名链接
+    if (node.storageProvider === 'oss')
+      return {
+        node,
+        redirectUrl: this.drive.storage.downloadUrl(node, 300).url,
+      };
     return { node, absPath: this.storage.absPathOf(node.storageKey) };
   }
 
@@ -264,15 +334,24 @@ export class NetdiskService {
     const existing = await this.nodes.findOne({ _id: this.toId(id) });
     if (!existing) throw new NotFoundException('NODE_NOT_FOUND');
     this.assertTenant(currentUser, existing.tenantId);
-    const res = await this.nodes.findOneAndUpdate(
-      { _id: existing._id },
-      { $set: { name: name.trim(), updatedAt: new Date() } },
-      { returnDocument: 'after' },
-    );
+    // 租户级节点：校验归属与系统目录，同名报 NAME_CONFLICT，并改写自身及子孙路径
+    const res = existing.workspaceId
+      ? await this.nodes.findOneAndUpdate(
+          { _id: existing._id },
+          { $set: { name: name.trim(), updatedAt: new Date() } },
+          { returnDocument: 'after' },
+        )
+      : await this.drive.renameRestNode(currentUser, existing, name);
     if (!res) throw new NotFoundException('NODE_NOT_FOUND');
-    await this.audit(currentUser, NETDISK_AUDIT_ACTIONS.nodeRename, 'disk_node', id, {
-      name: res.name,
-    });
+    await this.audit(
+      currentUser,
+      NETDISK_AUDIT_ACTIONS.nodeRename,
+      'disk_node',
+      id,
+      {
+        name: res.name,
+      },
+    );
     return res;
   }
 
@@ -285,20 +364,36 @@ export class NetdiskService {
     const node = await this.nodes.findOne({ _id: this.toId(id) });
     if (!node) return false;
     this.assertTenant(currentUser, node.tenantId);
+    if (!node.workspaceId)
+      await this.drive.assertRestModifiable(currentUser, node);
     const tenantId = node.tenantId;
     if (node.type === 'folder') {
       const childCount = await this.nodes.countDocuments({ parentId: id });
       if (childCount > 0) throw new BadRequestException('FOLDER_NOT_EMPTY');
     }
     await this.nodes.deleteOne({ _id: node._id });
+    await this.drive.afterRestDeleted(node);
     if (node.type === 'file' && node.sizeBytes > 0) {
-      await this.reserveUsage(tenantId, node.workspaceId ?? undefined, -node.sizeBytes);
-      if (node.storageKey) await this.storage.deleteByKey(node.storageKey);
+      await this.reserveUsage(
+        tenantId,
+        node.workspaceId ?? undefined,
+        -node.sizeBytes,
+      );
+      if (node.storageKey)
+        await this.drive.storage
+          .remove(node.storageProvider, node.storageKey)
+          .catch(() => undefined);
     }
-    await this.audit(currentUser, NETDISK_AUDIT_ACTIONS.nodeDelete, 'disk_node', id, {
-      name: node.name,
-      type: node.type,
-    });
+    await this.audit(
+      currentUser,
+      NETDISK_AUDIT_ACTIONS.nodeDelete,
+      'disk_node',
+      id,
+      {
+        name: node.name,
+        type: node.type,
+      },
+    );
     return true;
   }
 
@@ -323,7 +418,9 @@ export class NetdiskService {
       if (!parent || parent.type !== 'folder') {
         throw new BadRequestException('INVALID_PARENT');
       }
-      if ((parent.workspaceId ?? undefined) !== (scope.workspaceId ?? undefined)) {
+      if (
+        (parent.workspaceId ?? undefined) !== (scope.workspaceId ?? undefined)
+      ) {
         throw new BadRequestException('PARENT_SCOPE_MISMATCH');
       }
     }

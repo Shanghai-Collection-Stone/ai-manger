@@ -1,0 +1,45 @@
+{
+  "name": "复古报纸",
+  "description": "旧报纸版面：米黄新闻纸上粗细双线报头、店名当报名，加粗宋体头条标题，照片细黑框，红色圆章「推荐」，怀旧、可信、有故事",
+  "suits": ["老字号", "本地美食", "历史街区", "怀旧", "人物故事", "市井", "小吃", "老店"],
+  "scriptHint": "标题像报纸头条，有新闻感和信息量，可以用「实探」「开张」这类报道口吻；小字像图片说明，交代一个具体细节",
+  "order": 60,
+  "base": "white",
+  "tone": "dark",
+  "transition": { "type": "fade", "duration": 0.5 },
+  "colors": { "newsprint": "#EDE4D0", "press": "#24211C", "rust": "#A23B26" },
+  "background": { "color": "newsprint", "pattern": "dots", "patternColor": "press", "patternAlpha": 0.07, "gap": 18 },
+  "window": {
+    "side": 56, "gap": 120, "bottom": 1420, "fit": "fit", "maxRatio": 1.45,
+    "card": { "color": "press", "inset": 4, "foot": 0, "shadow": false }
+  },
+  "title": {
+    "font": "serif", "max": 128, "top": 270, "step": 146, "side": 56, "align": "left",
+    "fill": "press", "stroke": "press", "strokeWidth": 3, "spacing": 0.04
+  },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "serif", "size": 58, "color": "press", "stroke": "press", "strokeWidth": 2, "spacing": 0.12, "maxWidth": 940,
+      "at": "canvas-top-center", "align": "top-center", "dy": 86, "delay": 0 },
+    { "kind": "text", "text": "第 {no} 版", "font": "serif", "size": 22, "color": "press", "spacing": 0.2,
+      "at": "canvas-top-left", "dx": 56, "dy": 192, "delay": 0.05 },
+    { "kind": "text", "text": "CITY LIFE EDITION", "font": "medium", "size": 18, "color": "press", "spacing": 0.3,
+      "at": "canvas-top-right", "align": "top-right", "dx": -56, "dy": 196, "delay": 0.05 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 22, "color": "rust", "spacing": 0.3,
+      "at": "title-below", "dx": 2, "dy": 18, "delay": 0.4 },
+    { "kind": "text", "text": "{caption}", "font": "serif", "size": 30, "color": "press", "spacing": 0.04, "maxWidth": 760,
+      "at": "card-bottom-left", "align": "top-left", "dx": 0, "dy": 26, "delay": 0.7, "enter": "rise" },
+    { "kind": "text", "text": "摄于 {label}", "font": "medium", "size": 20, "color": "press", "alpha": 0.7, "spacing": 0.1,
+      "at": "card-bottom-right", "align": "top-right", "dx": 0, "dy": 32, "delay": 0.8 }
+  ],
+  "decorations": [
+    { "kind": "line", "size": 968, "height": 7, "color": "press", "at": "canvas-top-left", "dx": 56, "dy": 66, "delay": 0 },
+    { "kind": "line", "size": 968, "height": 2, "color": "press", "at": "canvas-top-left", "dx": 56, "dy": 178, "delay": 0 },
+    { "kind": "line", "size": 968, "height": 2, "color": "press", "at": "canvas-top-left", "dx": 56, "dy": 232, "delay": 0 },
+    { "kind": "circle", "size": 150, "color": "rust", "strokeWidth": 5, "alpha": 0.85, "at": "window-top-right", "align": "center", "dx": -70, "dy": 24, "delay": 0.9 },
+    { "kind": "word", "text": "推荐", "font": "brush", "size": 50, "color": "rust", "alpha": 0.9, "tilt": -14, "at": "window-top-right", "align": "center", "dx": -70, "dy": 24, "delay": 0.9 }
+  ],
+  "tag": { "kind": "sticker", "text": "第{no}版 · {brand}", "font": "serif", "size": 26, "color": "newsprint", "fill": "press", "radius": 0, "spacing": 0.12,
+    "at": "canvas-top-left", "dx": 56, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "serif", "size": 30, "color": "press", "fill": "newsprint", "stroke": "press", "strokeWidth": 3, "radius": 0 },
+  "label": { "kind": "sticker", "text": "{no} {label}", "font": "serif", "size": 22, "color": "newsprint", "fill": "press", "radius": 0 }
+}

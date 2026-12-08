@@ -319,3 +319,5 @@
 拍抖音任务扩展能力需确认当前AppID实际获批并可订阅事件，官方文档存在不代表所有应用均可开通。入口或订阅未确认前，保持 DOUYIN_PUBLISH_WEBHOOK_ENABLED=false；本机开关已关闭，上海部署在 `server/docker-compose.shanghai.yml` 固定为 false（优先于部署 Secret，能力获批后删掉该行），普通发布沿用客户端成功/失败回写和链接补ID。能力与界面排查说明见 CONFIGURATION.md。
 
 当前 AppID 因 Webhooks 列表缺少任务事件进行过接口排查：创建任务返回 28001018（应用未获得该能力），未创建诊断任务。平台授权及订阅需先完成，后端任务开关维持关闭；错误信息与可提交平台的 log_id 见 CONFIGURATION.md。
+
+**行为埋点**：经 [behavior](../behavior/module.md) 记录：`create` 成片存入发布库记 `douyin.work.save`，`updatePublishResult` 第一次变成已发布（含等待补全作品 ID）记 `douyin.work.publish`（归属作品所有人，渠道 system）。

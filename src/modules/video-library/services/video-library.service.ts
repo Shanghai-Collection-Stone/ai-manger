@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
 import { Collection, Db, ObjectId } from 'mongodb';
 import { OssStorageService } from './oss-storage.service.js';
 import {
@@ -23,6 +24,7 @@ export class VideoLibraryService {
   constructor(
     @Inject('DS_MONGO_DB') db: Db,
     private readonly oss: OssStorageService,
+    @Optional() private readonly behavior?: BehaviorEventService,
   ) {
     this.videos = db.collection<VideoEntity>('videos');
     this.counters = db.collection<{ _id: string; seq: number }>('counters');
@@ -321,6 +323,8 @@ export class VideoLibraryService {
   async remove(input: {
     ids: number[];
     tenantId?: string;
+    /** 删除人用户名（视频库按用户名识别身份），给行为埋点用 */
+    username?: string;
   }): Promise<{ deleted: number; deletedIds: number[]; orphanKeys: string[] }> {
     const ids = Array.from(
       new Set(
@@ -335,7 +339,17 @@ export class VideoLibraryService {
       $and: [{ id: { $in: ids } }, this.buildTenantFilter(input.tenantId)],
     };
     const rows = await this.videos
-      .find(filter, { projection: { _id: 0, id: 1, key: 1, coverKey: 1 } })
+      .find(filter, {
+        projection: {
+          _id: 0,
+          id: 1,
+          key: 1,
+          coverKey: 1,
+          name: 1,
+          topicId: 1,
+          topicTitle: 1,
+        },
+      })
       .toArray();
     if (rows.length === 0) {
       return { deleted: 0, deletedIds: [], orphanKeys: [] };
@@ -343,6 +357,23 @@ export class VideoLibraryService {
 
     const deletedIds = rows.map((row) => row.id);
     await this.videos.deleteMany({ id: { $in: deletedIds } });
+    const paired = rows.filter((row) => row.topicId);
+    if (paired.length && input.username) {
+      // 只记带脚本的成片：归类笔记里引用到的视频没了要能标出来
+      void this.behavior?.record({
+        actor: { tenantId: input.tenantId, username: input.username },
+        type: 'video.delete',
+        subject: `video:${paired[0].id}`,
+        data: {
+          videos: paired.map((row) => ({
+            videoId: row.id,
+            name: row.name,
+            topicId: row.topicId,
+            topicTitle: row.topicTitle,
+          })),
+        },
+      });
+    }
 
     const keys = rows.flatMap((row) =>
       [row.key, row.coverKey].filter(

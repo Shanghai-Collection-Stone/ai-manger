@@ -45,6 +45,11 @@ import { ConfigService } from '@nestjs/config';
 import { MongoClient, type Db } from 'mongodb';
 import { MongoDBSaver } from '@langchain/langgraph-checkpoint-mongodb';
 import { AdminService } from '../../admin/services/admin.service.js';
+import {
+  DEFAULT_AI_IMAGE_QUALITY,
+  isAiImageQuality,
+  type AiImageQuality,
+} from '../../admin/entities/admin.entity.js';
 import { AntiDetectionService } from '../../image-anti-detection/services/anti-detection.service.js';
 import { AiBillingService } from '../../ai-billing/services/ai-billing.service.js';
 import {
@@ -53,6 +58,8 @@ import {
 } from '../../workflow-model/services/shuyan-model-catalog.js';
 import type {
   AiBillingContext,
+  AiImageBillingUsage,
+  AiImageUsageDetail,
   AiProviderBillingSnapshot,
 } from '../../ai-billing/entities/ai-usage-record.entity.js';
 
@@ -341,6 +348,13 @@ export class AgentService {
       Number.isFinite(config.temperature)
         ? config.temperature
         : undefined;
+    // 调用方要长输出时才传；不传保持各家默认
+    const maxTokens =
+      typeof config.maxTokens === 'number' &&
+      Number.isFinite(config.maxTokens) &&
+      config.maxTokens > 0
+        ? Math.round(config.maxTokens)
+        : undefined;
 
     if (protocol === 'google-genai') {
       return new ChatGoogleGenerativeAI({
@@ -348,6 +362,7 @@ export class AgentService {
         apiKey: runtime.apiKey,
         baseUrl: runtime.baseUrl,
         temperature,
+        ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
         streaming: !config.nonStreaming,
         callbacks: [billingCallback],
         // 只有 2.5 Flash 系列能把思考预算设为 0；给不支持思考的型号传会直接报错
@@ -363,6 +378,7 @@ export class AgentService {
         apiKey: runtime.apiKey,
         anthropicApiUrl: runtime.baseUrl,
         temperature,
+        ...(maxTokens ? { maxTokens } : {}),
         streaming: !config.nonStreaming,
         callbacks: [billingCallback],
       });
@@ -373,6 +389,7 @@ export class AgentService {
         apiKey: runtime.apiKey,
         baseUrl: runtime.baseUrl,
         temperature,
+        maxTokens,
         streaming: !config.nonStreaming,
         callbacks: [billingCallback],
       });
@@ -384,6 +401,7 @@ export class AgentService {
       model: modelName,
       apiKey: runtime.apiKey,
       temperature,
+      ...(maxTokens ? { maxTokens } : {}),
       streaming: !config.nonStreaming,
       useResponsesApi: false,
       configuration: runtime.baseUrl ? { baseURL: runtime.baseUrl } : undefined,
@@ -449,6 +467,7 @@ export class AgentService {
     apiKey?: string;
     baseUrl?: string;
     temperature?: number;
+    maxTokens?: number;
     streaming: boolean;
     callbacks?: Callbacks;
   }): ChatOpenAI {
@@ -456,6 +475,7 @@ export class AgentService {
       model: input.modelName,
       apiKey: input.apiKey,
       temperature: input.temperature,
+      ...(input.maxTokens ? { maxTokens: input.maxTokens } : {}),
       streaming: input.streaming,
       useResponsesApi: false,
       configuration: input.baseUrl ? { baseURL: input.baseUrl } : undefined,
@@ -883,6 +903,7 @@ export class AgentService {
     baseUrl?: string;
     tokensPerCredit?: number;
     fixedTokensPerCall?: number;
+    imageQuality?: AiImageQuality;
   } | null> {
     const runtime = await this.adminService.getDefaultImageProviderRuntime();
     const providerCode = String(runtime?.providerCode ?? '').trim();
@@ -898,6 +919,7 @@ export class AgentService {
       baseUrl,
       tokensPerCredit: runtime?.tokensPerCredit,
       fixedTokensPerCall: runtime?.fixedTokensPerCall,
+      imageQuality: runtime?.imageQuality,
     };
   }
 
@@ -1188,6 +1210,64 @@ export class AgentService {
   }
 
   /**
+   * @description 读取 OpenAI 生图返回的 usage（输入文字 / 图片 Token、输出 Token），连同实际请求的质量与尺寸
+   *   整理成计费流水的生图明细并打一行日志；中转站去掉 usage 时只保留质量与尺寸。
+   * @param {Record<string, unknown>} json - 生图接口响应体。
+   * @param {{ quality?: string; size: string }} request - 实际请求的质量档位与像素尺寸。
+   * @returns {AiImageBillingUsage} 计费用量。
+   * @keyword-cn 生图用量解析, 生图明细
+   * @keyword-en openai-image-usage-parse, image-usage-detail
+   */
+  private readOpenAiImageUsage(
+    json: Record<string, unknown>,
+    request: { quality?: string; size: string },
+  ): AiImageBillingUsage {
+    const num = (value: unknown): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? value
+        : undefined;
+    const obj = (value: unknown): Record<string, unknown> =>
+      value && typeof value === 'object'
+        ? (value as Record<string, unknown>)
+        : {};
+    const usage = obj(json['usage']);
+    const inputDetails = obj(usage['input_tokens_details']);
+    const outputDetails = obj(usage['output_tokens_details']);
+    const inputTokens = num(usage['input_tokens']);
+    const outputTokens = num(usage['output_tokens']);
+    const totalTokens =
+      num(usage['total_tokens']) ??
+      (inputTokens !== undefined && outputTokens !== undefined
+        ? inputTokens + outputTokens
+        : undefined);
+    // gpt-image-1 的 output 没有分项，全部是图片 Token
+    const outputImageTokens =
+      num(outputDetails['image_tokens']) ??
+      (Object.keys(outputDetails).length === 0 ? outputTokens : undefined);
+    const rawDetail: AiImageUsageDetail = {
+      quality: request.quality,
+      size: request.size,
+      inputTextTokens: num(inputDetails['text_tokens']),
+      inputImageTokens: num(inputDetails['image_tokens']),
+      outputImageTokens,
+      outputTextTokens: num(outputDetails['text_tokens']),
+    };
+    const detail = Object.fromEntries(
+      Object.entries(rawDetail).filter(([, value]) => value !== undefined),
+    ) as AiImageUsageDetail;
+    const tokens =
+      inputTokens !== undefined &&
+      outputTokens !== undefined &&
+      totalTokens !== undefined
+        ? { inputTokens, outputTokens, totalTokens }
+        : undefined;
+    this.logger.log(
+      `[ai-cover][openai] usage quality=${request.quality ?? '-'} size=${request.size} input=${inputTokens ?? '-'} (text=${detail.inputTextTokens ?? '-'} image=${detail.inputImageTokens ?? '-'}) output=${outputTokens ?? '-'} total=${totalTokens ?? '-'}`,
+    );
+    return { tokens, detail };
+  }
+
+  /**
    * @description 使用指定默认生图运行时发送提示词并返回本地图片路径。
    * @param {{ providerCode: string; model: string; apiKey: string; baseUrl?: string }} runtime - 生图运行时。
    * @param {{ prompt: string; size?: string; baseImagePath?: string; baseImageCandidates?: string[]; maxRetries?: number }} input - 生图请求与物理重试上限。
@@ -1200,6 +1280,7 @@ export class AgentService {
       model: string;
       apiKey: string;
       baseUrl?: string;
+      imageQuality?: AiImageQuality;
     },
     input: {
       prompt: string;
@@ -1213,6 +1294,8 @@ export class AgentService {
     providerCode: string;
     model: string;
     imagePath: string;
+    /** 供应商返回的用量与请求的质量 / 尺寸，目前只有 openai 分支填 */
+    billingUsage?: AiImageBillingUsage;
   }> {
     const prompt = String(input.prompt ?? '').trim();
     if (!prompt) throw new Error('IMAGE_PROMPT_REQUIRED');
@@ -1411,11 +1494,19 @@ export class AgentService {
       const normalizedSize = /^gpt-image-2(?:$|-)/i.test(runtime.model)
         ? '1536x2048'
         : '1024x1536';
+      // quality 只有 gpt-image 系列认（dall-e 的取值不同），不传时官方默认 auto，
+      // 常按高质量出图、单张最贵；按后台配置传，未配置用 medium。
+      // 配成 auto 时不传参数（与官方默认等价），给不认 quality 的中转站留退路。
+      const imageQuality = /gpt-image/i.test(runtime.model)
+        ? isAiImageQuality(runtime.imageQuality)
+          ? runtime.imageQuality
+          : DEFAULT_AI_IMAGE_QUALITY
+        : undefined;
 
       if (runtimeEditImage) {
         const endpoint = `${endpointBase.replace(/\/$/, '')}/images/edits`;
         this.logger.log(
-          `[ai-cover][openai] edit endpoint=${endpoint} model=${runtime.model} size=${normalizedSize} promptLen=${prompt.length} authLen=${String(runtime.apiKey ?? '').length} imageBytes=${runtimeEditImage.buffer.byteLength}`,
+          `[ai-cover][openai] edit endpoint=${endpoint} model=${runtime.model} size=${normalizedSize} quality=${imageQuality ?? '-'} promptLen=${prompt.length} authLen=${String(runtime.apiKey ?? '').length} imageBytes=${runtimeEditImage.buffer.byteLength}`,
         );
         // 完整 prompt 原文(排查安全/版权拒绝时看实际发了什么)
         this.logger.log(
@@ -1436,6 +1527,9 @@ export class AgentService {
               form.append('prompt', prompt);
               form.append('size', normalizedSize);
               form.append('n', '1');
+              if (imageQuality && imageQuality !== 'auto') {
+                form.append('quality', imageQuality);
+              }
               // gpt-image-1 支持 moderation=low,放宽内容审核以减少 moderation_blocked 误拦
               // (仅 gpt-image 系列支持,dall-e 传此参数会 400)。
               if (/gpt-image/i.test(runtime.model)) {
@@ -1480,6 +1574,10 @@ export class AgentService {
           );
         }
         const json = (await response.json()) as Record<string, unknown>;
+        const billingUsage = this.readOpenAiImageUsage(json, {
+          quality: imageQuality,
+          size: normalizedSize,
+        });
         const dataArr = Array.isArray(json['data'])
           ? (json['data'] as unknown[])
           : [];
@@ -1496,6 +1594,7 @@ export class AgentService {
             providerCode: runtime.providerCode,
             model: runtime.model,
             imagePath,
+            billingUsage,
           };
         }
         if (typeof first?.['url'] === 'string') {
@@ -1504,6 +1603,7 @@ export class AgentService {
             providerCode: runtime.providerCode,
             model: runtime.model,
             imagePath,
+            billingUsage,
           };
         }
         throw new Error('IMAGE_OPENAI_EDIT_RESULT_EMPTY');
@@ -1516,13 +1616,14 @@ export class AgentService {
         size: normalizedSize,
         n: 1,
       };
+      if (imageQuality && imageQuality !== 'auto') body.quality = imageQuality;
       // gpt-image-1 支持 moderation=low,放宽内容审核以减少 moderation_blocked 误拦
       // (仅 gpt-image 系列支持,dall-e 传此参数会 400)。
       if (/gpt-image/i.test(runtime.model)) {
         body.moderation = 'low';
       }
       this.logger.log(
-        `[ai-cover][openai] generate endpoint=${endpoint} model=${runtime.model} size=${normalizedSize} promptLen=${prompt.length} authLen=${String(runtime.apiKey ?? '').length}`,
+        `[ai-cover][openai] generate endpoint=${endpoint} model=${runtime.model} size=${normalizedSize} quality=${imageQuality ?? '-'} promptLen=${prompt.length} authLen=${String(runtime.apiKey ?? '').length}`,
       );
       // 完整 prompt 原文(排查安全/版权拒绝时看实际发了什么)
       this.logger.log(
@@ -1563,6 +1664,10 @@ export class AgentService {
         );
       }
       const json = (await response.json()) as Record<string, unknown>;
+      const billingUsage = this.readOpenAiImageUsage(json, {
+        quality: imageQuality,
+        size: normalizedSize,
+      });
       const dataArr = Array.isArray(json['data'])
         ? (json['data'] as unknown[])
         : [];
@@ -1579,6 +1684,7 @@ export class AgentService {
           providerCode: runtime.providerCode,
           model: runtime.model,
           imagePath,
+          billingUsage,
         };
       }
       if (typeof first?.['url'] === 'string') {
@@ -1587,6 +1693,7 @@ export class AgentService {
           providerCode: runtime.providerCode,
           model: runtime.model,
           imagePath,
+          billingUsage,
         };
       }
       throw new Error('IMAGE_OPENAI_GENERATE_RESULT_EMPTY');
@@ -2534,6 +2641,7 @@ export class AgentService {
       baseUrl?: string;
       tokensPerCredit?: number;
       fixedTokensPerCall?: number;
+      imageQuality?: AiImageQuality;
     };
   }): Promise<{
     providerCode: string;
@@ -2647,6 +2755,7 @@ export class AgentService {
       providerCode: string;
       model: string;
       imagePath: string;
+      billingUsage?: AiImageBillingUsage;
     }>,
   ): Promise<{ providerCode: string; model: string; imagePath: string }> {
     const callId = randomUUID();
@@ -2657,8 +2766,16 @@ export class AgentService {
     });
     try {
       const result = await execute();
-      await this.aiBilling.completeImageCall(callId);
-      return result;
+      await this.aiBilling.completeImageCall(
+        callId,
+        result.billingUsage?.tokens,
+        result.billingUsage?.detail,
+      );
+      return {
+        providerCode: result.providerCode,
+        model: result.model,
+        imagePath: result.imagePath,
+      };
     } catch (error) {
       await this.aiBilling.failImageCall(callId, error);
       throw error;
@@ -2727,6 +2844,7 @@ export class AgentService {
       baseUrl?: string;
       tokensPerCredit?: number;
       fixedTokensPerCall?: number;
+      imageQuality?: AiImageQuality;
     };
   }): Promise<{
     providerCode: string;

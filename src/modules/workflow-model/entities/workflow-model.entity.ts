@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import type { AiImageQuality } from '../../admin/entities/admin.entity.js';
 
 /**
  * @description 工作流节点使用的模型类型，与 AI 提供商的 `modelCategory` 一一对应（节点不用向量模型）；
@@ -235,6 +236,8 @@ export interface WorkflowNodeRuntime {
   apiKey?: string;
   tokensPerCredit?: number;
   fixedTokensPerCall?: number;
+  /** 生图质量（取自提供商配置，仅 OpenAI gpt-image 生效） */
+  imageQuality?: AiImageQuality;
 }
 
 /**

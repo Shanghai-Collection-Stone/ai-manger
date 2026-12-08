@@ -20,6 +20,8 @@
 - `services/douyin-music.service.ts` — 上传校验、对象存储写入与回收、删除清理。
 - `seed/freepd-tracks.json` — 预置曲目清单：15 首 FreePD CC0 曲目的曲名、分类、时长与官方原文件摘要。
 - `seed/seed-douyin-music.mjs` — 预置曲库导入命令：校验文件哈希后经曲库接口上传为平台公开曲目，可重复执行。
+- `seed/copy-douyin-music.mjs` — 线上曲库拷到本地的命令（`npm run copy:douyin-music`）：线上、本地各用令牌或账号密码登录，列出线上可用曲目、逐首下载，按原曲名、分类、授权说明传进本地曲库，同名跳过，可重复执行；本地账号没有曲库管理权限时改走团队上传；`--dry-run` 只列出要拷的曲子。测试：`node src/modules/douyin-music/seed/copy-douyin-music.test.mjs`。
+- `seed/copy-douyin-music.test.mjs` — 拷贝命令的回归测试（假的线上与本地后台）。
 
 ## 函数清单 (Function List)
 
@@ -33,7 +35,9 @@
 - `DouyinMusicEntity` — 音乐持久化实体 | keywords: 音乐实体, 曲库曲目, douyin-music-entity, library-track
 - `DouyinMusicView` — 去掉数据库 ID、对象键与上传者 ID 的前端视图，带 `mine` 与 `canDelete` | keywords: 音乐视图, 试听地址, douyin-music-view, preview-url
 - `normalizeMusicCategory(input?)` — 未登记分类回退为其他 | keywords: 规整音乐分类, 默认分类, normalize-music-category, default-category
-- `normalizeBackgroundMusic(input,current?,now?)` — 规整曲目与音量，没变化时沿用改动时间 | keywords: 规整背景音乐, 音乐改动时间, normalize-background-music, music-change-time
+- `normalizeBackgroundMusic(input,current?,now?)` — 规整曲目与音量，没变化时沿用改动时间和来源，用户改了记 `source=user` | keywords: 规整背景音乐, 音乐改动时间, normalize-background-music, music-change-time
+- `readMusicMood(input)` — 把 AI 导演给的配乐风格（英文键或中文名）规整成曲库分类 | keywords: 规整音乐风格, 导演配乐风格, read-music-mood, director-music-style
+- `pickAutoTrack(tracks,mood,seed)` — 自动选曲：风格内按选题 ID 轮着挑，风格没曲子时从全部挑，曲库空返回 0 | keywords: 自动选背景音乐, 按风格选曲, auto-pick-background-music, mood-based-track
 - `sniffMusicFormat(buffer)` — 按文件头识别 MP3、WAV、M4A | keywords: 识别音频格式, 文件头校验, sniff-music-format, magic-bytes
 - `ascii(start,end)` — 按单字节读取文件头片段 | keywords: 读取文件头, 单字节文本, read-file-header, latin1-slice
 - `musicNameFromFile(originalName)` — 还原 multer 解错的中文文件名并生成展示名 | keywords: 音乐展示名, 中文文件名还原, music-display-name, decode-upload-name

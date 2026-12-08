@@ -1,0 +1,43 @@
+{
+  "name": "奶油手帐",
+  "description": "米白方格纸上贴一张白边相片，后面斜垫一张粉纸，手写标题配荧光笔底色和胶带，温柔、松弛、生活感",
+  "suits": ["日常", "咖啡", "甜品", "治愈", "穿搭", "家居", "周末", "小店"],
+  "scriptHint": "标题像手帐日记，口语、带一点小确幸，6 个字左右一行；小字像随手记的便签",
+  "order": 10,
+  "base": "scrapbook",
+  "tone": "dark",
+  "transition": { "type": "slideup", "duration": 0.45 },
+  "colors": { "paper": "#F7F0E6", "cocoa": "#5B4636", "blush": "#F3C7C0", "butter": "#FFE29A" },
+  "background": { "color": "paper", "pattern": "grid", "patternColor": "cocoa", "patternAlpha": 0.07, "gap": 44 },
+  "window": {
+    "side": 110, "gap": 76, "bottom": 1450, "fit": "fit", "maxRatio": 1.25, "center": true,
+    "card": { "color": "white", "inset": 22, "foot": 104, "shadow": true,
+      "backing": { "color": "blush", "tilt": -4, "dx": -28, "dy": 12 } }
+  },
+  "title": {
+    "font": "hand", "max": 132, "top": 176, "step": 150, "side": 72, "align": "left",
+    "fill": "cocoa", "tilt": -2, "stagger": 48, "spacing": 0.02,
+    "highlight": { "color": "butter", "alpha": 0.95, "height": 0.42 }
+  },
+  "page": [
+    { "kind": "sticker", "text": "{brand}", "font": "hand", "size": 30, "color": "white", "fill": "cocoa", "tilt": -3,
+      "at": "canvas-top-left", "dx": 64, "dy": 70, "delay": 0 },
+    { "kind": "text", "text": "{en}", "font": "medium", "size": 24, "color": "cocoa", "alpha": 0.7, "spacing": 0.3,
+      "at": "title-below", "dx": 4, "dy": 16, "delay": 0.4 },
+    { "kind": "text", "text": "No.{no}  {label}", "font": "hand", "size": 38, "color": "cocoa",
+      "at": "card-bottom-right", "align": "bottom-right", "dx": -40, "dy": -30, "delay": 0.6 },
+    { "kind": "pin", "text": "{caption}", "font": "hand", "size": 32, "color": "cocoa", "fill": "white", "stroke": "cocoa", "strokeWidth": 3,
+      "tilt": -3, "maxWidth": 520, "at": "card-bottom-left", "align": "top-left", "dx": -30, "dy": -64, "delay": 0.8, "enter": "rise" }
+  ],
+  "decorations": [
+    { "kind": "heart", "size": 46, "color": "blush", "ink": "cocoa", "strokeWidth": 3, "tilt": -10, "at": "brand-end", "dx": 14, "dy": -4, "delay": 0.2 },
+    { "kind": "sparkle", "size": 64, "color": "white", "ink": "cocoa", "strokeWidth": 3, "at": "canvas-top-right", "dx": -96, "dy": 92, "delay": 0.3 },
+    { "kind": "sparkle", "size": 38, "color": "white", "ink": "cocoa", "strokeWidth": 3, "at": "canvas-top-right", "dx": -150, "dy": 176, "delay": 0.4 },
+    { "kind": "tape", "size": 170, "height": 48, "color": "butter", "alpha": 0.9, "tilt": -36, "at": "window-top-left", "align": "center", "dx": -10, "dy": -18, "delay": 0.9 },
+    { "kind": "tape", "size": 170, "height": 48, "color": "blush", "alpha": 0.9, "tilt": 36, "at": "window-top-right", "align": "center", "dx": 10, "dy": -18, "delay": 1.0 }
+  ],
+  "tag": { "kind": "sticker", "text": "No.{no} · {brand}", "font": "hand", "size": 30, "color": "white", "fill": "cocoa",
+    "stroke": "white", "strokeWidth": 4, "tilt": -3, "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "hand", "size": 34, "color": "cocoa", "fill": "blush", "stroke": "white", "strokeWidth": 4, "tilt": -3 },
+  "label": { "kind": "pin", "text": "{no} {label}", "font": "hand", "size": 26, "color": "cocoa", "fill": "white", "stroke": "cocoa", "strokeWidth": 3, "tilt": -3 }
+}

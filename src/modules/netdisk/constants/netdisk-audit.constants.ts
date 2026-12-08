@@ -9,4 +9,11 @@ export const NETDISK_AUDIT_ACTIONS = {
   nodeRename: 'netdisk.nodeRename',
   nodeDelete: 'netdisk.nodeDelete',
   rootUpdate: 'netdisk.rootUpdate',
+  nodeMove: 'netdisk.nodeMove',
+  fileOverwrite: 'netdisk.fileOverwrite',
+  metaUpdate: 'netdisk.metaUpdate',
+  tagCreate: 'netdisk.tagCreate',
+  tagUpdate: 'netdisk.tagUpdate',
+  tagMerge: 'netdisk.tagMerge',
+  tagDelete: 'netdisk.tagDelete',
 } as const;

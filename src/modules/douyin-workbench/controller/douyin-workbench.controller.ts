@@ -59,6 +59,7 @@ import {
   StartDouyinAutopilotDto,
   GenerateDouyinVideoDto,
   PlanDouyinVideoDirectionDto,
+  SetDouyinSceneStyleDto,
   PlanDouyinVideoEditDto,
   PublishDouyinVideoDto,
   RecommendDouyinStoreVisitPlanDto,
@@ -67,7 +68,15 @@ import {
   RenderDouyinVideoTemplateDto,
   UpdateDouyinTopicDto,
   UpdateDouyinVideoTemplateDto,
+  CreateDouyinDramaDto,
+  GenerateDouyinDramaSceneImageDto,
+  SaveDouyinDramaDto,
+  SaveDouyinDramaGraphDto,
+  WriteDouyinDramaChapterDto,
+  WriteDouyinDramaOutlineDto,
 } from './douyin-workbench.dto.js';
+import { DouyinDramaService } from '../services/douyin-drama.service.js';
+import { isDramaStart } from '../services/douyin-drama.js';
 import {
   DOUYIN_SCRIPT_STYLES,
   type DouyinScriptStyle,
@@ -90,6 +99,7 @@ import { DouyinStoreVisitAutopilotService } from '../services/douyin-store-visit
 import { DouyinStoreVisitPlannerService } from '../services/douyin-store-visit-planner.service.js';
 import { DouyinStoreVisitSpotService } from '../services/douyin-store-visit-spot.service.js';
 import { DouyinVideoDirectorService } from '../services/douyin-video-director.service.js';
+import { DouyinVideoSceneService } from '../services/douyin-video-scene.service.js';
 import { DouyinVideoTemplateService } from '../services/douyin-video-template.service.js';
 import { DouyinWorkbenchRepositoryService } from '../services/douyin-workbench-repository.service.js';
 import { DouyinWorkbenchAgentService } from '../services/douyin-workbench-agent.service.js';
@@ -132,7 +142,197 @@ export class DouyinWorkbenchController {
     private readonly autopilot: DouyinStoreVisitAutopilotService,
     private readonly music: DouyinMusicRepositoryService,
     private readonly agent: DouyinWorkbenchAgentService,
+    private readonly scenes: DouyinVideoSceneService,
+    private readonly drama: DouyinDramaService,
   ) {}
+
+  /**
+   * @description 新建导演项目：母选题带主题与剧情，角色、章节之后在导演台里加。
+   * @keyword-cn 新建导演项目接口
+   * @keyword-en create-drama-api
+   */
+  @Post('dramas')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async createDrama(@Req() req: AdminRequest, @Body() dto: CreateDouyinDramaDto) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.create(dto, scope);
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description 保存导演项目：主题、剧情、风格、角色表与章节大纲（没传的不改）。
+   * @keyword-cn 保存导演项目接口
+   * @keyword-en save-drama-api
+   */
+  @Put('dramas/:id')
+  @RequirePermission('update', 'DouyinWorkbench')
+  async saveDrama(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Body() dto: SaveDouyinDramaDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.save(this.readId(id), dto, scope);
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description 给导演项目的一个角色录音克隆音色（multipart 字段 `file`，最多 10MB），克隆好存到角色上。
+   * @keyword-cn 角色录音克隆接口
+   * @keyword-en clone-cast-voice-api
+   */
+  @Post('dramas/:id/cast/:castId/voice')
+  @RequirePermission('create', 'DouyinWorkbench')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: DOUYIN_VOICE_SAMPLE_MAX_BYTES },
+    }),
+  )
+  async cloneDramaCastVoice(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Param('castId') castId: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.cloneVoice(
+      this.readId(id),
+      this.readSegmentId(castId),
+      file,
+      scope,
+    );
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description AI 编剧排章节大纲（一章一条短视频），已有章节按位置保留。
+   * @keyword-cn AI编剧大纲接口
+   * @keyword-en screenwriter-outline-api
+   */
+  @Post('dramas/:id/outline')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async writeDramaOutline(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Body() dto: WriteDouyinDramaOutlineDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.writeOutline(this.readId(id), dto, scope);
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description AI 编剧写一章：场景、同框角色与逐句对白排成流程图，存进这一章的脚本（没有就新建）。
+   * @keyword-cn AI编剧写章节接口
+   * @keyword-en screenwriter-chapter-api
+   */
+  @Post('dramas/:id/chapters/:chapterId/write')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async writeDramaChapter(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Param('chapterId') chapterId: string,
+    @Body() dto: WriteDouyinDramaChapterDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const { topic } = await this.drama.writeChapter(
+      this.readId(id),
+      this.readSegmentId(chapterId),
+      dto,
+      scope,
+    );
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description 打开一章：没有脚本时按空流程图新建，用户自己写。
+   * @keyword-cn 打开章节接口
+   * @keyword-en open-chapter-api
+   */
+  @Post('dramas/:id/chapters/:chapterId/open')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async openDramaChapter(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Param('chapterId') chapterId: string,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const { topic } = await this.drama.openChapter(
+      this.readId(id),
+      this.readSegmentId(chapterId),
+      scope,
+    );
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description 保存一章的流程图（服务端按规则重新校验节点与连线），只返回这一章，自动保存用。
+   * @keyword-cn 保存流程图接口
+   * @keyword-en save-drama-graph-api
+   */
+  @Put('topics/:id/drama/graph')
+  @RequirePermission('update', 'DouyinWorkbench')
+  async saveDramaGraph(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Body() dto: SaveDouyinDramaGraphDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.saveGraph(this.readId(id), dto, scope);
+    return { topic: { ...topic, _id: undefined } };
+  }
+
+  /**
+   * @description AI 画场景图：按这一场的地点环境生成一张不带人物的场景图，作为素材节点连到这一场。
+   * @keyword-cn AI画场景接口
+   * @keyword-en drama-scene-image-api
+   */
+  @Post('topics/:id/drama/scene-image')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async generateDramaSceneImage(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Body() dto: GenerateDouyinDramaSceneImageDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.generateSceneImage(this.readId(id), dto, scope);
+    return { topic: { ...topic, _id: undefined } };
+  }
+
+  /**
+   * @description 排成镜头：流程图转成一段一段的分段（一句对白一段）与素材、角色快照，之后走统一出片。
+   * @keyword-cn 排成镜头接口
+   * @keyword-en arrange-drama-api
+   */
+  @Post('topics/:id/drama/arrange')
+  @RequirePermission('update', 'DouyinWorkbench')
+  async arrangeDrama(@Req() req: AdminRequest, @Param('id') id: string) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.drama.arrange(this.readId(id), scope);
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
 
   /**
    * @description 查询当前用户真实母子选题与持久化分镜。
@@ -319,7 +519,13 @@ export class DouyinWorkbenchController {
       !(await this.music.getUsable(dto.backgroundMusic.trackId, scope))
     )
       throw new BadRequestException('这首背景音乐不存在或已被删除，请重新选择');
-    const saved = await this.repository.update(this.readId(id), dto, scope);
+    const saved = await this.repository.update(
+      this.readId(id),
+      dto,
+      scope,
+      undefined,
+      { track: 'web' },
+    );
     if (!saved) throw new BadRequestException('DOUYIN_TOPIC_NOT_FOUND');
     // 换了分镜配图或探店场景时，AI 导演在后台重新规划
     const topic = await this.afterFrameChange(saved, scope);
@@ -490,6 +696,42 @@ export class DouyinWorkbenchController {
   ) {
     const scope = this.scopeOf(this.requireUser(req));
     const topic = await this.director.plan(this.readId(id), dto.prompt, scope);
+    return {
+      topic: { ...topic, _id: undefined },
+      groups: await this.repository.listWorkspace(scope),
+    };
+  }
+
+  /**
+   * @description 可选的预设版式模板（`scene-templates/` 里的文件）：ID、名字、气质描述、适合题材与最接近的内置风格，给风格下拉框用。
+   * @keyword-cn 预设模板列表接口, 风格下拉
+   * @keyword-en list-scene-templates-api, style-picker
+   */
+  @Get('scene-templates')
+  @RequirePermission('read', 'DouyinWorkbench')
+  listSceneTemplates() {
+    return { templates: this.scenes.listTemplates() };
+  }
+
+  /**
+   * @description 换成片的版式风格（内置风格 `style`）或预设模板（`template`）：本地重排，不调 AI、不重做分段视频，
+   *   之后 AI 导演重新规划也不再改它；重新拼接成片生效。
+   * @keyword-cn 换风格接口, 手动换版式风格, 换预设模板
+   * @keyword-en set-scene-style-api, switch-style, switch-template
+   */
+  @Put('topics/:id/video-scenes/style')
+  @RequirePermission('create', 'DouyinWorkbench')
+  async setSceneStyle(
+    @Req() req: AdminRequest,
+    @Param('id') id: string,
+    @Body() dto: SetDouyinSceneStyleDto,
+  ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    const topic = await this.scenes.setStyle(
+      this.readId(id),
+      { style: dto.style, template: dto.template },
+      scope,
+    );
     return {
       topic: { ...topic, _id: undefined },
       groups: await this.repository.listWorkspace(scope),
@@ -684,10 +926,12 @@ export class DouyinWorkbenchController {
     @Param('id') id: string,
     @Body() dto: GenerateDouyinStoreVisitLinesDto,
   ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    await this.rejectDramaChapter(this.readId(id), scope);
     return await this.childTopics.writeStoreVisitLines(
       this.readId(id),
       dto.prompt,
-      this.scopeOf(this.requireUser(req)),
+      scope,
     );
   }
 
@@ -704,10 +948,12 @@ export class DouyinWorkbenchController {
     @Param('id') id: string,
     @Body() dto: WriteDouyinStoreVisitScriptDto,
   ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    await this.rejectDramaChapter(this.readId(id), scope);
     return await this.planner.writeScript(
       this.readId(id),
       { prompt: dto.prompt, keepCast: dto.keepCast, issues: dto.issues },
-      this.scopeOf(this.requireUser(req)),
+      scope,
     );
   }
 
@@ -723,10 +969,12 @@ export class DouyinWorkbenchController {
     @Param('id') id: string,
     @Body() dto: GenerateDouyinStoreVisitLinesDto,
   ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    await this.rejectDramaChapter(this.readId(id), scope);
     return await this.planner.generateLines(
       this.readId(id),
       { prompt: dto.prompt },
-      this.scopeOf(this.requireUser(req)),
+      scope,
     );
   }
 
@@ -744,6 +992,7 @@ export class DouyinWorkbenchController {
   ) {
     const scope = this.scopeOf(this.requireUser(req));
     const topicId = this.readId(id);
+    await this.rejectDramaChapter(topicId, scope);
     await this.agent.generateLines(topicId, dto.prompt, scope, {
       ...dto,
       refreshExisting: true,
@@ -869,10 +1118,9 @@ export class DouyinWorkbenchController {
     @Req() req: AdminRequest,
     @Param('id') id: string,
   ) {
-    return await this.planner.matchScenes(
-      this.readId(id),
-      this.scopeOf(this.requireUser(req)),
-    );
+    const scope = this.scopeOf(this.requireUser(req));
+    await this.rejectDramaChapter(this.readId(id), scope);
+    return await this.planner.matchScenes(this.readId(id), scope);
   }
 
   /**
@@ -906,10 +1154,12 @@ export class DouyinWorkbenchController {
     @Param('id') id: string,
     @Body() dto: RecommendDouyinStoreVisitPlanDto,
   ) {
+    const scope = this.scopeOf(this.requireUser(req));
+    await this.rejectDramaChapter(this.readId(id), scope);
     return await this.planner.recommend(
       this.readId(id),
       { presenter: dto.presenter },
-      this.scopeOf(this.requireUser(req)),
+      scope,
     );
   }
 
@@ -1566,6 +1816,23 @@ export class DouyinWorkbenchController {
     if (!Number.isInteger(id) || id < 1)
       throw new BadRequestException('DOUYIN_TOPIC_ID_INVALID');
     return id;
+  }
+
+  /**
+   * @description 导演模式的章节不让 AI 重写脚本、重拆台词、重配画面或换讲述人物：镜头和每句的说话人来自导演台的流程图，
+   *   这些操作会把它们冲掉。要改就回导演台改流程图，再「排成镜头」。
+   * @keyword-cn 拦截导演章节重写, 保护流程图镜头
+   * @keyword-en reject-drama-rewrite, protect-drama-shots
+   */
+  private async rejectDramaChapter(
+    topicId: number,
+    scope: ReturnType<DouyinWorkbenchController['scopeOf']>,
+  ): Promise<void> {
+    const topic = await this.repository.get(topicId, scope);
+    if (topic && isDramaStart(topic.storeVisit))
+      throw new BadRequestException(
+        '这一章来自导演台：剧本、台词和画面在导演台的流程图里改，改完点「排成镜头」',
+      );
   }
 
   /**

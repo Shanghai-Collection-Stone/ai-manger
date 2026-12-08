@@ -33,6 +33,7 @@ import { AuditLogModule } from './modules/audit-log/audit-log.module.js';
 import { WorkspaceModule } from './modules/workspace/workspace.module.js';
 import { WorkspaceCollabModule } from './modules/workspace-collab/workspace-collab.module.js';
 import { NetdiskModule } from './modules/netdisk/netdisk.module.js';
+import { TeamMemoryModule } from './modules/team-memory/team-memory.module.js';
 import { NoticeModule } from './modules/notice/notice.module.js';
 import { XhsTopicModule } from './modules/xhs-topic/xhs-topic.module.js';
 import { XhsTopicDataModule } from './modules/xhs-topic-data/xhs-topic-data.module.js';
@@ -94,6 +95,7 @@ import { TenantMcpModule } from './modules/tenant-mcp/tenant-mcp.module.js';
     WorkspaceModule,
     WorkspaceCollabModule,
     NetdiskModule,
+    TeamMemoryModule,
     NoticeModule,
     XhsTopicModule,
     XhsTopicDataModule,
