@@ -22,16 +22,18 @@ function createCollection() {
 }
 
 describe('图库公开响应不携带向量', () => {
-  it('清除公开响应的向量，同时保留内部原始实体和历史字段默认值', () => {
+  it('清除公开响应的向量与 OSS 对象键，并补齐历史字段默认值', () => {
     const image = {
       id: 42,
       _id: new ObjectId(),
       embedding: [0.1, 0.2, 0.3],
       url: '/image.jpg',
-    } as GalleryImageEntity;
+      ossKey: 'gallery/private-key.jpg',
+    } as GalleryImageEntity & { ossKey: string };
     const result = GalleryService.prototype.toPublicImage(image);
     expect(result).not.toHaveProperty('_id');
     expect(result).not.toHaveProperty('embedding');
+    expect(result).not.toHaveProperty('ossKey');
     expect(result).toMatchObject({
       id: 42,
       url: '/image.jpg',
@@ -49,11 +51,11 @@ describe('图库公开响应不携带向量', () => {
     Object.assign(service, { images });
     await service.findAccessibleImages('user', 'tenant', { limit: 40 });
     expect(images.find).toHaveBeenCalledWith(expect.any(Object), {
-      projection: { _id: 0, embedding: 0 },
+      projection: { _id: 0, embedding: 0, ossKey: 0 },
     });
     await service.findAccessibleImages('user', 'tenant', { sort: 'random' });
     expect(images.aggregate).toHaveBeenCalledWith(
-      expect.arrayContaining([{ $project: { _id: 0, embedding: 0 } }]),
+      expect.arrayContaining([{ $project: { _id: 0, embedding: 0, ossKey: 0 } }]),
     );
   });
 

@@ -95,7 +95,7 @@ export const TENANT_MCP_TOOLS = {
   image_upload: {
     title: '图片上传',
     description:
-      '上传 base64 图片到本租户图库，支持 JPEG、PNG、WebP，最多 10 MiB。base64 不含 data URI 前缀。上传时可传 tags 标签名数组；返回的图片 id 可用于 image_update_tags。',
+      '上传 base64 图片到本租户图库，图片文件存入 OSS。支持 JPEG、PNG、WebP，最多 10 MiB；base64 不含 data URI 前缀。上传时可传 tags 标签名数组；返回的图片 id 可用于 image_update_tags。',
     schema: z
       .object({
         base64: z.string().min(4).max(13981016),

@@ -66,11 +66,13 @@ export interface GalleryImageEntity {
 }
 
 /**
- * @description `gallery_images` 实际落库的文档：不含 `tags`，标签只在标签字典与关联表里。
+ * @description `gallery_images` 落库文档，不持久化 `tags`。OSS 图片记录对象键以便删图时清理。
  * @keyword-cn 图片落库文档, 不存标签
  * @keyword-en gallery-image-document, tags-not-stored
  */
-export type GalleryImageDocument = Omit<GalleryImageEntity, 'tags'>;
+export type GalleryImageDocument = Omit<GalleryImageEntity, 'tags'> & {
+  ossKey?: string;
+};
 
 /**
  * @description 对外返回的图片：不含 Mongo 主键与 768 维向量（向量只供服务端相似检索）。
@@ -93,6 +95,8 @@ export interface GalleryImageCreateInput {
   thumbFileName?: string;
   thumbUrl?: string;
   absPath?: string;
+  /** @description 由服务端生成的 OSS 对象键。 */
+  ossKey?: string;
   mimeType?: string;
   size?: number;
   /** @description 图片宽度（像素） */

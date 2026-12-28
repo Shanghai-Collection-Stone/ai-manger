@@ -70,14 +70,12 @@ function toolsFixture() {
   const gallery = {
     findAccessibleImages: jest.fn().mockResolvedValue([]),
     updateImageMeta: jest.fn(),
-    createMany: jest.fn().mockResolvedValue([
-      {
-        id: 5,
-        url: '/static/uploads/safe.jpg',
-        originalName: 'photo',
-        tags: [],
-      },
-    ]),
+    createOssImage: jest.fn().mockResolvedValue({
+      id: 5,
+      url: 'https://media.example.test/gallery/safe.jpg',
+      originalName: 'photo',
+      tags: ['红色'],
+    }),
   };
   const crawl = {
     createCrawlTask: jest.fn().mockResolvedValue({ id: 4, status: 'done' }),
@@ -358,34 +356,37 @@ describe('MCP 业务工具', () => {
     expect(f.crawl.syncArticlePublishSchedule).not.toHaveBeenCalled();
   });
 
-  it('真实 PNG 上传被重新编码为 JPEG，并限定到认证租户和随机文件名', async () => {
+  it('真实 PNG 在内存中转成 JPEG，按认证租户和标签交给 OSS 图库登记', async () => {
     const f = toolsFixture();
-    jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
     const write = jest.spyOn(fs, 'writeFile').mockResolvedValue(undefined);
     const png = await sharp({
       create: { width: 2, height: 3, channels: 3, background: '#ff0000' },
     })
       .png()
       .toBuffer();
-    await f.service.execute(f.principal, 'image_upload', {
+    const result = await f.service.execute(f.principal, 'image_upload', {
       base64: png.toString('base64'),
       originalName: '../../fake.html',
       tags: ['红色'],
     });
-    const uploaded = f.gallery.createMany.mock.calls[0][0][0];
+    const uploaded = f.gallery.createOssImage.mock.calls[0][0];
     expect(uploaded).toMatchObject({
       tenantId: f.principal.tenantId,
       userId: f.principal.username,
       width: 2,
       height: 3,
       mimeType: 'image/jpeg',
-      scope: 'tenant',
       tags: ['红色'],
     });
     expect(uploaded.fileName).toMatch(/^mcp-[a-f0-9-]+\.jpg$/);
-    expect(
-      (await sharp(write.mock.calls[0][1] as Buffer).metadata()).format,
-    ).toBe('jpeg');
+    expect((await sharp(uploaded.data).metadata()).format).toBe('jpeg');
+    expect(write).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      image: {
+        url: 'https://media.example.test/gallery/safe.jpg',
+        tags: ['红色'],
+      },
+    });
   });
 
   it('独立授权后更新当前租户的图片标签，并返回公开图片', async () => {

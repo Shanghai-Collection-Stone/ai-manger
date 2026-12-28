@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { join, resolve, extname } from 'path';
 import { EmbeddingService } from '../../shared/embedding/embedding.service.js';
 import { AdminService } from '../../admin/services/admin.service.js';
+import { OssStorageService } from '../../video-library/services/oss-storage.service.js';
 import type {
   GalleryImageCreateInput,
   GalleryImageDocument,
@@ -24,12 +25,12 @@ import {
 } from './gallery-tag-link.service.js';
 
 /**
- * @description 对外返回图片时的读取投影：不读 Mongo 主键和 768 维向量。向量只在服务端相似检索里用，前端从不需要，
+ * @description 对外返回图片时的读取投影：不读 Mongo 主键、OSS 对象键和 768 维向量。向量只在服务端相似检索里用，前端从不需要，
  *   却占了图库列表响应的大半体积；需要向量的相似检索自己读原始文档，不走这个投影。
  * @keyword-cn 图片公开投影, 不返回向量
  * @keyword-en public-image-projection, omit-embedding
  */
-const PUBLIC_IMAGE_PROJECTION = { _id: 0, embedding: 0 } as const;
+const PUBLIC_IMAGE_PROJECTION = { _id: 0, embedding: 0, ossKey: 0 } as const;
 
 /**
  * @description 图库中由系统写入的封面类标签。
@@ -64,6 +65,11 @@ const NON_REGULAR_TAGS: string[] = [
 ];
 const materialTagSet = new Set<string>(GALLERY_MATERIAL_TAGS);
 
+/**
+ * @description 管理图库图片与标签，并负责原图文件的生命周期。
+ * @keyword-cn 图库图片服务, 图库标签
+ * @keyword-en gallery-image-service, gallery-tags
+ */
 @Injectable()
 export class GalleryService {
   private readonly images: Collection<GalleryImageDocument>;
@@ -75,11 +81,13 @@ export class GalleryService {
   private isAtlasAvailable: boolean | null = null;
   private jimpModulePromise: Promise<unknown> | null = null;
 
+  /** @keyword-en gallery-image-service, gallery-storage */
   constructor(
     @Inject('DS_MONGO_DB') db: Db,
     private readonly embedding: EmbeddingService,
     private readonly adminService: AdminService,
     private readonly tagLinks: GalleryTagLinkService,
+    private readonly oss: OssStorageService,
   ) {
     this.images = db.collection<GalleryImageDocument>('gallery_images');
     this.counters = db.collection<{ _id: string; seq: number }>('counters');
@@ -352,7 +360,7 @@ export class GalleryService {
   }
 
   /**
-   * @description 把数据库图片归一化为对外图片，补齐历史数据缺失的图库重构字段，并移除 Mongo 主键与向量（向量只供服务端相似检索）。
+   * @description 把数据库图片归一化为对外图片，补齐历史字段，移除 Mongo 主键、向量与 OSS 对象键。
    * @keyword-cn 图片公开归一化, 历史默认值
    * @keyword-en public-image-normalization, legacy-defaults, omit-embedding
    */
@@ -363,9 +371,10 @@ export class GalleryService {
       | Omit<GalleryImageEntity, '_id' | 'embedding'>,
   ): GalleryPublicImage {
     const raw = image as GalleryImageEntity & { _id?: ObjectId };
-    const clean: Partial<GalleryImageEntity> & { _id?: ObjectId } = { ...raw };
+    const clean: Partial<GalleryImageEntity> & { ossKey?: string } = { ...raw };
     delete clean._id;
     delete clean.embedding;
+    delete clean.ossKey;
     return {
       ...(clean as GalleryPublicImage),
       favorite: raw.favorite === true,
@@ -416,6 +425,69 @@ export class GalleryService {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * @description 清理图库的 OSS 对象，记录删除失败的对象键以便排查。
+   * @keyword-cn 图库对象清理, 删除原图
+   * @keyword-en cleanup-gallery-object, delete-original-image
+   */
+  private async deleteOssImageObject(ossKey: string): Promise<void> {
+    const { failed } = await this.oss.deleteObjects([ossKey]);
+    if (failed.length) {
+      console.warn('[GalleryService] Failed to delete OSS image:', ossKey);
+    }
+  }
+
+  /**
+   * @description 上传租户图片到 OSS 后登记图库与标签；登记失败时回滚图片记录、标签关联和对象。
+   * @keyword-cn 图库OSS上传, 图片登记回滚
+   * @keyword-en gallery-oss-upload, image-registration-rollback
+   */
+  async createOssImage(
+    input: Pick<
+      GalleryImageCreateInput,
+      | 'userId'
+      | 'originalName'
+      | 'fileName'
+      | 'size'
+      | 'width'
+      | 'height'
+      | 'tags'
+      | 'description'
+    > & { tenantId: string; mimeType: string; data: Buffer },
+  ): Promise<GalleryImageEntity> {
+    const { data, ...image } = input;
+    const ossKey = this.oss.buildObjectKey({
+      scene: 'gallery',
+      tenantId: image.tenantId,
+      fileName: image.fileName,
+    });
+    const url = await this.oss.putObject(ossKey, data, image.mimeType);
+    try {
+      const [created] = await this.createMany([
+        { ...image, url, ossKey, scope: 'tenant', source: 'upload' },
+      ]);
+      return created;
+    } catch (error) {
+      try {
+        const record = await this.images.findOneAndDelete(
+          { tenantId: image.tenantId, ossKey },
+          { projection: { _id: 0, id: 1 } },
+        );
+        await Promise.all([
+          this.deleteOssImageObject(ossKey),
+          this.tagLinks.removeImages(record ? [record.id] : []),
+        ]);
+      } catch (cleanupError) {
+        console.warn(
+          '[GalleryService] Failed to roll back OSS image:',
+          ossKey,
+          cleanupError,
+        );
+      }
+      throw error;
     }
   }
 
@@ -473,6 +545,7 @@ export class GalleryService {
         thumbFileName: input.thumbFileName,
         thumbUrl: input.thumbUrl,
         absPath: input.absPath,
+        ...(input.ossKey ? { ossKey: input.ossKey } : {}),
         mimeType: input.mimeType,
         size: input.size,
         width: w,
@@ -1680,7 +1753,7 @@ export class GalleryService {
   }
 
   /**
-   * @description 删除当前租户可见的单张图片记录，并在安全范围内尝试删除本地文件与缩略图文件。
+   * @description 删除当前租户可见的单张图片记录、清理 OSS 对象及安全范围内的本地文件。
    * @param {{ userId?: string; tenantId?: string; id: number }} input - 删除输入。
    * @returns {Promise<{ ok: boolean }>} 删除结果。
    * @throws {Error} 当MongoDB查询或删除失败时抛出。
@@ -1705,7 +1778,10 @@ export class GalleryService {
 
     const del = await this.images.deleteOne({ _id: doc._id });
     if (!del.deletedCount) return { ok: false };
-    await this.tagLinks.removeImages([doc.id]);
+    await Promise.all([
+      this.tagLinks.removeImages([doc.id]),
+      doc.ossKey ? this.deleteOssImageObject(doc.ossKey) : undefined,
+    ]);
 
     const absPath = typeof doc.absPath === 'string' ? doc.absPath : '';
     const thumbFile =
@@ -1730,7 +1806,7 @@ export class GalleryService {
   }
 
   /**
-   * @description 批量删除图片记录及其本地原图/缩略图文件，逐条复用单删逻辑，互不阻断。
+   * @description 批量删除图片记录及其 OSS 对象或本地文件，逐条复用单删逻辑。
    * @param {{ userId?: string; tenantId?: string; ids: number[] }} input - 批量删除输入（token 用户与租户 + 图片自增 id 列表）。
    * @returns {Promise<{ deleted: number; failed: number; deletedIds: number[] }>} 成功/失败统计与已删除 id。
    * @keyword gallery, image, delete, batch

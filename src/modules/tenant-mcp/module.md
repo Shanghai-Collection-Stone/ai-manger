@@ -23,11 +23,11 @@
 - `services/tenant-mcp.service.ts` — 链接/密钥管理、可恢复凭证保存、认证与租户隔离。
 - `services/tenant-mcp-tools.service.ts` — 图库、文章库、文章和抓取能力适配；`douyin_` 开头的工具转交抖音工具分发服务。
 - `services/tenant-mcp-douyin-tools.service.ts` — 抖音工作台 29 项工具的入参解析与分发（调用 `DouyinWorkbenchAgentService`），返回里站内地址补成完整地址。
-- `services/tenant-mcp-image.ts` — MCP base64 图片严格解码、格式校验、纠正方向与缩放后重新编码为 JPEG 落盘（图片上传与门店照片上传共用）。
+- `services/tenant-mcp-image.ts` — MCP 图片严格解码、校验、纠正方向并缩放重编码为 JPEG，图库用内存结果上传 OSS，门店照片由本地写入函数落盘。
 - `services/tenant-mcp-douyin-tools.service.spec.ts` — 抖音工具分组与严格 schema、调用身份固定为密钥、地址补全、导演控制工具分发与动作校验、门店照片登记失败删文件测试。
 - `services/tenant-mcp-protocol.service.ts` — MCP 工具发现、调用、初始化使用说明、参数描述、标准协议错误与 HTTP 传输。
 - `services/tenant-mcp.service.spec.ts` — 密钥生命周期和管理作用域测试。
-- `services/tenant-mcp-tools.service.spec.ts` — 业务权限、租户隔离、图库带标签上传、图片标签增删和采集返回测试。
+- `services/tenant-mcp-tools.service.spec.ts` — 业务权限、租户隔离、图库带标签上传 OSS、图片标签增删和采集返回测试。
 - `services/tenant-mcp-protocol.service.spec.ts` — 官方客户端连接、全部 73 项工具说明、参数结构与提示标记（含抖音与 Amber 工具）、空权限列表、方法拼写、Accept 请求头、调用及 HTTP 鉴权（含链接 `?key=`）、Amber 图片内容块集成测试。
 
 ## 函数清单 (Function List)
@@ -38,7 +38,8 @@
 - `TENANT_MCP_RETIRED_TOOLS` — 已下线的工具名（旧分镜的重新生成分镜、某镜配图、分镜出片；原 `drive_` 网盘工具；改名 Amber 前的 `memory_` 工具）：老密钥权限里还留着时校验直接去掉 | keywords: 已下线工具, 旧分镜工具, memory工具改名, retired-tools, legacy-storyboard-tools
 - `TENANT_MCP_TOOL_META` — 每个工具的分组（后台按组勾选权限）与 MCP 提示标记：只读、会改动或删除数据、会访问外部平台。按工具名全覆盖，漏写编译不过 | keywords: 工具分组, 工具提示标记, tool-group, tool-annotations
 - `MCP_IMAGE_MAX_BYTES` — MCP 上传图片的大小上限（10 MiB） | keywords: MCP图片上限, 上传大小, mcp-image-limit, upload-size
-- `saveMcpImageFile(base64)` — 把 MCP 传来的 base64 图片严格解码、校验格式（JPEG / PNG / WebP）、纠正方向并限制在 2400 像素内，重新编码成 JPEG 写进上传目录；返回登记图库需要的文件信息，登记失败时调用方负责删掉文件 | keywords: MCP图片落盘, 图片重编码, save-mcp-image, image-reencode
+- `prepareMcpImage(base64)` — 校验 JPEG / PNG / WebP，纠正方向、限制在 2400 像素内，并返回重新编码的 JPEG 和尺寸 | keywords: MCP图片校验, 图片重编码, prepare-mcp-image, image-reencode
+- `saveMcpImageFile(base64)` — 重新编码 MCP 门店照片并写进本地上传目录，登记失败时由调用方删文件 | keywords: MCP图片落盘, 图片重编码, save-mcp-image, image-reencode
 - `MCP_ARTICLE_CONTENT_SCHEMA` — 校验上传文章文件内容 | keywords: article-upload, input-validation
 - `decodeMcpBase64(value,maxBytes)` — 严格解码 base64 并限制文件大小 | keywords: base64-validation, upload-limit
 - `TenantMcpService()` — 管理租户 MCP 链接和密钥 | keywords: tenant-mcp, key-management
@@ -84,7 +85,7 @@
 - `TenantMcpToolsService.absoluteUrl(value)` — 使用 APP_URL 补齐图片地址 | keywords: mcp-image-url, absolute-url
 - `TenantMcpToolsService.articleView(article)` — 返回文章内容并隐藏租约和内部元数据 | keywords: mcp-article-view, secret-redaction
 - `TenantMcpToolsService.imageView(image)` — 返回图片公开字段及可访问地址 | keywords: mcp-image-view, secret-redaction
-- `TenantMcpToolsService.uploadImage(principal,input)` — 用 `saveMcpImageFile` 验证并重新编码图片后，以用户上传来源写入租户图库，登记失败删文件 | keywords: mcp-image-upload, upload-validation
+- `TenantMcpToolsService.uploadImage(principal,input)` — 验证图片后将 JPEG 交给 `GalleryService.createOssImage` 上传并带标签登记到当前租户图库 | keywords: mcp-image-upload, upload-validation
 - `TenantMcpToolsService.createArticle(principal,libraryId,input)` — 把文章写入租户文章库的未发布队列 | keywords: mcp-article-create, article-intake
 - `TenantMcpToolsService.crawlTarget(principal,articleId)` — 验证已发布文章、笔记标识与选题归属 | keywords: mcp-crawl-target, tenant-isolation
 - `TenantMcpToolsService.prepareCrawlTarget(principal,articleId)` — 为已发布且无选题绑定的文章补建监控并清理并发冗余选题 | keywords: mcp-crawl-binding, published-article
@@ -170,6 +171,7 @@
 | 抖音工具名 | douyin-tool-name |
 | 工具分发 | tool-dispatch |
 | MCP图片上限 | mcp-image-limit |
+| MCP图片校验 | prepare-mcp-image |
 | 上传大小 | upload-size |
 | MCP图片落盘 | save-mcp-image |
 | 图片重编码 | image-reencode |
@@ -209,7 +211,7 @@ MCP 入口 `POST /api/mcp/:endpointId` 使用独立的 `Authorization: Bearer tm
 | 工具                                              | 能力                                                                    |
 | ------------------------------------------------- | ----------------------------------------------------------------------- |
 | gallery_search                                    | 租户图库语义搜索或标签筛选，query 与 tags 分开使用                      |
-| image_upload                                      | base64 JPEG/PNG/WebP 上传，最多 10 MiB、4000 万像素，重新编码为 JPEG，可带 `tags` |
+| image_upload                                      | base64 JPEG/PNG/WebP 上传，最多 10 MiB、4000 万像素，重编码为 JPEG 后写 OSS 并登记图库，可带 `tags` |
 | image_update_tags                                 | 按 `imageId` 加减标签（`addTags` / `removeTags`），需单独为密钥勾选权限 |
 | library_list / library_get                        | 文章库分页查询及详情统计                                                |
 | library_create / library_update                   | 文章库新增和修改                                                        |

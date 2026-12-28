@@ -174,11 +174,11 @@ export class OssStorageService {
    *   拼进对象键会同时踩上编码和路径穿越两个坑；展示名另存在数据库里，不影响用户看到的名字。
    * @keyword-cn 对象键生成, 路径穿越防护
    * @keyword-en build-object-key, path-traversal-guard
-   * @param {{scene: OssUploadScene, fileName?: string, tenantId?: string}} input - 生成参数。
+   * @param {{scene: OssUploadScene | 'gallery', fileName?: string, tenantId?: string}} input - 生成参数，图库场景由服务端上传。
    * @returns {string} 对象键。
    */
   buildObjectKey(input: {
-    scene: OssUploadScene;
+    scene: OssUploadScene | 'gallery';
     fileName?: string;
     tenantId?: string;
   }): string {

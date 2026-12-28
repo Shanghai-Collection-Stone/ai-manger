@@ -13,23 +13,13 @@ import { decodeMcpBase64 } from '../tenant-mcp.tools.js';
 export const MCP_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 /**
- * @description 把 MCP 传来的 base64 图片严格解码、校验格式（JPEG / PNG / WebP）、纠正方向并限制在 2400 像素内，重新编码成 JPEG 写进上传目录；
- *   返回登记图库需要的文件信息，登记失败时调用方负责删掉文件。
- * @keyword-cn MCP图片落盘, 图片重编码
- * @keyword-en save-mcp-image, image-reencode
+ * @description 解码并校验 MCP 图片（JPEG / PNG / WebP），纠正方向、缩放后在内存中重新编码为 JPEG。
+ * @keyword-cn MCP图片校验, 图片重编码
+ * @keyword-en prepare-mcp-image, image-reencode
  * @param {string} base64 不含 data URI 前缀的 base64。
- * @returns {Promise<{fileName: string, absPath: string, url: string, mimeType: string, size: number, width: number, height: number}>} 文件信息。
  * @throws {BadRequestException} base64 非法、超过大小或格式不支持。
  */
-export async function saveMcpImageFile(base64: string): Promise<{
-  fileName: string;
-  absPath: string;
-  url: string;
-  mimeType: string;
-  size: number;
-  width: number;
-  height: number;
-}> {
+export async function prepareMcpImage(base64: string) {
   const buffer = decodeMcpBase64(base64, MCP_IMAGE_MAX_BYTES);
   const processor = sharp(buffer, {
     limitInputPixels: 40000000,
@@ -48,18 +38,31 @@ export async function saveMcpImageFile(base64: string): Promise<{
     })
     .jpeg({ quality: 88 })
     .toBuffer({ resolveWithObject: true });
-  const fileName = `mcp-${randomUUID()}.jpg`;
-  const directory = join(process.cwd(), 'public', 'uploads');
-  const absPath = join(directory, fileName);
-  await fs.mkdir(directory, { recursive: true });
-  await fs.writeFile(absPath, output.data, { flag: 'wx' });
   return {
-    fileName,
-    absPath,
-    url: `/static/uploads/${fileName}`,
+    data: output.data,
+    fileName: `mcp-${randomUUID()}.jpg`,
     mimeType: 'image/jpeg',
     size: output.data.length,
     width: output.info.width,
     height: output.info.height,
+  };
+}
+
+/**
+ * @description 重新编码 MCP 门店照片并写入本地上传目录，登记失败时调用方负责删掉文件。
+ * @keyword-cn MCP图片落盘, 图片重编码
+ * @keyword-en save-mcp-image, image-reencode
+ */
+export async function saveMcpImageFile(base64: string) {
+  const { data, ...image } = await prepareMcpImage(base64);
+  const { fileName } = image;
+  const directory = join(process.cwd(), 'public', 'uploads');
+  const absPath = join(directory, fileName);
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(absPath, data, { flag: 'wx' });
+  return {
+    ...image,
+    absPath,
+    url: `/static/uploads/${fileName}`,
   };
 }

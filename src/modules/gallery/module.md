@@ -18,22 +18,26 @@
 - `gallery-upload-filename.ts`
 - `gallery-embedding.ts` — 判断向量是否有效、入库前把全 0 向量规整成空数组，图片与分组共用。
 - `gallery.constants.ts`
-- `gallery.module.ts`
+- `gallery.module.ts` — 装配图库服务，复用视频库导出的 OSS 存储服务。
 - `services/gallery-ai-image.service.ts`
 - `services/gallery-group.service.ts`
-- `services/gallery-public-image.spec.ts`
+- `services/gallery-public-image.spec.ts` — 公开响应与查询投影测试，覆盖向量及 OSS 对象键。
+- `services/gallery-oss-upload.spec.ts` — OSS 上传登记、未配置报错、标签登记失败回滚与删图清理。
 - `services/gallery-list-query.spec.ts`
 - `services/gallery-embedding.spec.ts` — 全 0 向量不入库、零查询向量的相似检索不读库、重建向量不用 0 覆盖、分组向量同口径。
 - `services/gallery-tag-library.service.ts`
 - `services/gallery-tag-library.service.spec.ts` — 新建标签库为空、旧租户已有的标签库（含早期写入的门店 / 活动预设）原样返回不改写；未分类标签走关联表统计并排除已归类与系统标签。
 - `services/gallery-tag-link.service.ts` — 标签字典与图片标签关联服务：同步关联、回填标签、标签换算图片 ID、只扫索引的标签统计。
 - `services/gallery-tag-link.service.spec.ts` — 关联整体同步（增删改顺序）、租户隔离统计、清空与删图移除关联。
-- `services/gallery.service.ts`
+- `services/gallery.service.ts` — 图库图片与标签、OSS 图片登记及本地和 OSS 原图清理。
 - `material-styles/` — 子模块索引见 `material-styles/module.md`。
 - `zip-import/` — 子模块索引见 `zip-import/module.md`。
 
 ## 函数清单 (Function List)
 
+- `GalleryModule()` — 装配图库与 OSS 存储依赖 | keywords: 图库模块, 图库存储, gallery-module, gallery-storage
+- `GalleryService()` — 管理图库图片、标签与原图文件 | keywords: 图库图片服务, 图库标签, gallery-image-service, gallery-tags
+- `GalleryService.constructor(db,embedding,adminService,tagLinks,oss)` — 初始化图库集合与存储依赖 | keywords: gallery-image-service, gallery-storage
 - `GalleryGroupService.listAccessibleGroups(userId,tenantId?,tag?,limit?)` — 查询租户可见分组并在数据库投影中去除向量 | keywords: 租户分组列表, 不返回向量, tenant-group-list, omit-embedding
 
 - `GalleryController.upload(files, body, req)` — 上传图片并写入图库记录，先修正 multipart 中文原文件名乱码，支持批量写入备注与 AI 人脸保护状态；`clientPreprocess` 仍按文件下标和原名校验，命中后跳过重复压缩与尺寸读取 | keywords: 图库上传, 图片元数据, 上传文件名, gallery-upload, image-metadata, upload-filename
@@ -73,10 +77,13 @@
 - `readDimensions(absPath)` — jimp 读取像素尺寸，失败返回 null | keywords: 读取图片尺寸, 竖图判定, read-image-dimensions, portrait-detection
 - `isJimpLike(value)` — 判断动态导入的 jimp 可读图 | keywords: 判断jimp可用, 动态导入, detect-jimp-like, dynamic-import
 - `createCollection()` — 创建记录 Mongo 查询与聚合投影的测试集合 | keywords: 公开投影测试, 查询记录, public-projection-test, query-recording
+- `galleryOssFixture()` — 组装 OSS 图片登记与清理测试所需的集合和对象存储替身 | keywords: 图库OSS测试, 图片登记回滚, gallery-oss-fixture, image-registration-rollback
 - `createListCollection(cursorImage)` — 创建记录列表查询条件、可指定游标图片的集合替身 | keywords: 列表查询替身, 游标图片, list-query-double, cursor-image
 - `listClauses(images, options, tagLinks?)` — 执行一次图片列表查询并返回过滤子条件 | keywords: 执行列表查询, 查询子条件, run-list-query, query-clauses
 - `GalleryService.ensureIndexes()` — 初始化图库索引，覆盖创建时间分页、拼图/已使用/按用户分组只取 ID 的覆盖索引；收藏排序只保留含创建时间与业务 ID 的完整键，删除较短前缀索引与已不用的数组标签索引 | keywords: 图库索引, 收藏排序, gallery-indexes, favorite-sorting
 - `GalleryService.createMany(inputs)` — 批量写入图片来源与元数据，标签写入关联表，抖音首尾帧标为出片中间图 | keywords: 图片批量创建, 元数据默认值, batch-image-create, metadata-defaults
+- `GalleryService.createOssImage({tenantId,userId,originalName,fileName,data,mimeType,size?,width?,height?,tags?,description?})` — 将图片存入租户 OSS 前缀并登记图片和标签，登记失败时回滚 | keywords: 图库OSS上传, 图片登记回滚, gallery-oss-upload, image-registration-rollback
+- `GalleryService.deleteOssImageObject(ossKey)` — 清理图库原图的 OSS 对象并记录清理失败的键 | keywords: 图库对象清理, 删除原图, cleanup-gallery-object, delete-original-image
 - `GalleryService.findAccessibleImages(userId, tenantId?, options?)` — 按租户可见性过滤图片，最新/最早按 `createdAt + id` 复合游标翻页并支持关键词、多条件排序与筛选 | keywords: 租户图片查询, 图库多条件排序, 复合游标, 关键词搜索, tenant-image-query, gallery-multi-sort, keyset-cursor, keyword-search
 - `GalleryService.buildCreatedAtCursorClause(scope, cursorId, direction)` — 按游标图片的创建时间与 ID 构造复合游标条件，游标图片不可见时回退为只比较 ID | keywords: 复合游标, 创建时间分页, keyset-cursor, created-at-pagination
 - `GalleryService.buildKeywordClause(keyword)` — 把搜索词转成原文件名、文件名、描述与备注的不区分大小写包含匹配 | keywords: 关键词搜索, 文件名备注匹配, keyword-search, name-note-match
@@ -101,8 +108,8 @@
 - `GalleryService.searchByTags(input)` — 按任一标签检索图片，默认排除 `isUsed=true` | keywords: 按标签检索图片, 排除已使用, search-images-by-tags, exclude-used-images
 - `GalleryService.countAvailableByTags(input)` — 统计每个标签及合计的可用图片数，用于生成前余量预估 | keywords: 标签可用量统计, 生成前余量预估, count-available-by-tags, pre-generation-capacity
 - `GalleryService.listTopTagsWithCount(input)` — 按图片数倒序列出热门标签（排除已使用），计数在关联表完成 | keywords: 热门标签推荐, 按图片数排行, list-top-tags, tag-count-ranking
-- `PUBLIC_IMAGE_PROJECTION` — 图片公开查询投影，不读取 Mongo 主键和向量 | keywords: 图片公开投影, 不返回向量, public-image-projection, omit-embedding
-- `GalleryService.toPublicImage(image)` — 补齐历史图片默认字段并移除 Mongo 主键与向量 | keywords: 图片公开归一化, 历史默认值, public-image-normalization, legacy-defaults, omit-embedding
+- `PUBLIC_IMAGE_PROJECTION` — 图片公开查询投影排除 Mongo 主键、向量与 OSS 对象键 | keywords: 图片公开投影, 不返回向量, public-image-projection, omit-embedding
+- `GalleryService.toPublicImage(image)` — 补齐历史图片默认字段并移除 Mongo 主键、向量与 OSS 对象键 | keywords: 图片公开归一化, 历史默认值, public-image-normalization, legacy-defaults, omit-embedding
 - `GalleryService.getSystemTags()` — 返回标签库统计需要排除的系统标签：封面类标签与 `GALLERY_MATERIAL_TAGS`（不进未归类、不能放进分类） | keywords: 系统标签列表, 标签库排除, system-tag-list, tag-library-exclusion
 - `GalleryService.normalizeTags(tags)` — 去井号、去空白并去重规整标签 | keywords: 标签规整, 标签去重, tag-normalization, tag-deduplication
 - `GalleryService.buildImageTypeFilter(scopeKey, imageType, requestedTags?)` — 构造图片类型数据库过滤；普通图排除拼图、封面标签与 `GALLERY_MATERIAL_TAGS`，但调用方明确要筛的标签不排除（如设计编辑器手动选「画布成品」），`material` 素材图正好取反；标签部分换算为图片 ID 条件 | keywords: 普通图筛选, AI素材排除, regular-image-filter, exclude-ai-material
@@ -120,7 +127,7 @@
 - `compressImageInPlace({ filePath, maxWidth?, maxHeight?, quality? })`: 原图保质量压缩就地替换(默认 1600x1600/q75,仅压缩收益>1KB 才原子替换,失败回滚)。普通批量上传(controller compressUploadFiles)与 ZIP 批量导入(zip-import runJob)共用同一压缩口径/compress image in place keep quality | keywords: compress image in place keep quality, 原图保质量压缩
 - `GalleryService.sampleRandom({ userId?, tenantId?, groupId?, tags?, imageType?, excludedGroupIds?, excludedTags?, limit?, includeUsed? })` — 从全部可见图片或所选标签并集随机采样；`imageType=regular` 排除拼图、封面标签与 AI 素材 | keywords: 图库随机采样, 标签随机取图, gallery-random-sample, tag-random-selection
 - `GalleryService.updateTagsBatch({ userId?, tenantId?, ids, addTags?, removeTags? })` — 批量为当前租户可见图片增删标签 | keywords: 批量改标签, 租户可见范围, batch-update-tags, tenant-visibility
-- `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片(记录+本地原图/缩略图文件) | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
+- `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片记录并清理原图与本地缩略图 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
 - `deleteManyImages({ userId?, tenantId?, ids })`: 批量删除当前租户可见图片,逐条复用单删逻辑互不阻断,返回 {deleted, failed, deletedIds} | keywords: gallery batch delete images, 图库批量删除
 - `GalleryGroupService.ensureIndexes()` — 建立用户与租户分组时间线索引 | keywords: gallery, groups, mongo, group-timeline-index
 - `GalleryGroupService.findOrCreateSceneGroup(userId, tenantId?)` — 查找或创建当前用户在本租户的「场景图库」固定分组（`system=store-visit-scene`），已有同名普通分组时收编，同一作用域并发只建一次 | keywords: 场景图库分组, 固定分组, scene-gallery-group, system-group
@@ -140,7 +147,7 @@
 - `GalleryTagLibraryService.replace(tenantId, categories, systemTags)` — 校验并整体替换标签分类 | keywords: 替换标签库, 标签唯一性, replace-tag-library, unique-tag-category
 - `GalleryGroupSystemKey` — 系统固定分组标识，`store-visit-scene` 是探店「场景图库」 | keywords: 固定分组标识, 场景图库, system-group-key, scene-gallery
 - `GALLERY_SCENE_GROUP_SYSTEM` — 探店「场景图库」固定分组的系统标识值 | keywords: 场景图库标识, 固定分组, scene-group-key, system-group
-- `GalleryImageDocument` — `gallery_images` 实际落库的文档类型，不含 `tags` | keywords: 图片落库文档, 不存标签, gallery-image-document, tags-not-stored
+- `GalleryImageDocument` — `gallery_images` 落库文档，可存 `ossKey`，标签由关联表回填 | keywords: 图片落库文档, 不存标签, gallery-image-document, tags-not-stored
 - `GalleryTagEntity` — 标签字典行：作用域内一个标签名一行，`scopeKey + name` 唯一 | keywords: 标签字典, 作用域标签, tag-dictionary, scoped-tag
 - `GalleryImageTagEntity` — 图片标签关联行：`imageId + tagId` 唯一，`order` 保留标签顺序 | keywords: 图片标签关联, 标签中间表, image-tag-link, tag-junction
 - `GALLERY_PLATFORM_SCOPE_KEY` — 母平台（无租户）图片的标签作用域键 `platform` | keywords: 母平台作用域, 标签作用域, platform-scope-key, tag-scope
@@ -174,6 +181,14 @@
 | 中文 | English |
 |---|---|
 | 图库上传 | gallery-upload |
+| 图库模块 | gallery-module |
+| 图库存储 | gallery-storage |
+| 图库图片服务 | gallery-image-service |
+| 图库OSS上传 | gallery-oss-upload |
+| 图片登记回滚 | image-registration-rollback |
+| 图库对象清理 | cleanup-gallery-object |
+| 删除原图 | delete-original-image |
+| 图库OSS测试 | gallery-oss-fixture |
 | 图片元数据 | image-metadata |
 | 上传文件名 | upload-filename |
 | 图库多条件排序 | gallery-multi-sort |
@@ -398,13 +413,15 @@
 
 ## 类型导出 (Type Exports)
 
-`GalleryImageEntity`、`GalleryPublicImage`、`GalleryGroupEntity` 及对应请求类型；公开图片排除 Mongo 主键与向量。`GalleryImageDocument` 为图片实际落库形状（不含 `tags`）；`GalleryView` 为图库浏览范围；`GalleryTagEntity` / `GalleryImageTagEntity` 为标签字典与图片标签关联；`resolveGalleryTagScopeKey`、`GALLERY_PLATFORM_SCOPE_KEY` 供标签库与迁移脚本共用作用域口径。
+`GalleryImageEntity`、`GalleryPublicImage`、`GalleryGroupEntity` 及对应请求类型；公开图片排除 Mongo 主键、向量与 OSS 对象键。`GalleryImageDocument` 为图片实际落库形状（含可选的 `ossKey`）；`GalleryView` 为图库浏览范围；`GalleryTagEntity` / `GalleryImageTagEntity` 为标签字典与图片标签关联；`resolveGalleryTagScopeKey`、`GALLERY_PLATFORM_SCOPE_KEY` 供标签库与迁移脚本共用作用域口径。
 
 ## 模块功能描述 (Module Feature Description)
 
 **模块描述**
 
 该模块基于MongoDB存储图片与图库组的元数据及向量Embedding，支持批量上传、按用户/标签/分组查询、按创建时间升降序分页，并提供向量相似度检索（优先Atlas Vector Search，失败回退本地余弦相似度）。
+
+租户 MCP 的 `image_upload` 通过 `createOssImage` 存入 `<root>/gallery/<tenant>/<yyyy>/<mm>/<uuid>.jpg`，图库保存 `url` 和内部 `ossKey`。读图用 OSS 或 CDN 地址，删图按 `ossKey` 清理对象。历史本地图片仍按 `absPath` 清理。
 
 图库重构支持：图片统一返回收藏、备注与 AI 人脸保护字段；列表支持新旧排序、多标签且筛选、收藏筛选、随机换批与收藏 offset 分页；统计使用当前可见作用域精确计数；相似图优先复用图片向量并以共同标签兜底；标签库按租户作用域保存分类并统计未分类标签；标签转备注会批量移除标签并按行去重追加备注。列表 `keyword` 对原文件名、文件名、描述与备注做不区分大小写包含匹配（最长 64 字，正则字符按字面量）；最新/最早的 `cursorId` 先查游标图片的 `createdAt`，再按 `createdAt + id` 复合条件从索引中的游标位置起扫，游标图片已删除时回退为只比较 ID；收藏优先仍按 offset。缩略图目录 `/static/uploads_thumbs` 文件名为「时间戳-UUID」不会覆盖，由 `main.ts` 以 30 天 immutable 缓存下发。
 
@@ -547,8 +564,8 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
   - `GalleryService.appendNoteLines(current, incoming)` — 追加非重复备注行并限制总长度 | keywords: 备注追加, 文本去重, append-note, text-deduplication
   - `GalleryService.findSimilarImages(input)` — 以已有向量检索相似图并按共同标签兜底；只有走向量时才读取候选图片 | keywords: 相似图片, 标签相似兜底, similar-images, tag-similarity-fallback
   - `GalleryService.convertTagsToNote(input)` — 把图片标签迁移为去重备注行 | keywords: 标签转备注, 图片批量迁移, tags-to-note, image-batch-migration
-  - `PUBLIC_IMAGE_PROJECTION` — 图片公开查询投影，不读取 Mongo 主键和向量 | keywords: 图片公开投影, 不返回向量, public-image-projection, omit-embedding
-  - `GalleryService.toPublicImage(image)` — 补齐历史图片默认字段并移除 Mongo 主键与向量 | keywords: 图片公开归一化, 历史默认值, public-image-normalization, legacy-defaults, omit-embedding
+  - `PUBLIC_IMAGE_PROJECTION` — 图片公开查询投影排除 Mongo 主键、向量与 OSS 对象键 | keywords: 图片公开投影, 不返回向量, public-image-projection, omit-embedding
+  - `GalleryService.toPublicImage(image)` — 补齐历史图片默认字段并移除 Mongo 主键、向量与 OSS 对象键 | keywords: 图片公开归一化, 历史默认值, public-image-normalization, legacy-defaults, omit-embedding
   - `GalleryService.getSystemTags()` — 返回标签库统计需要排除的系统标签：封面类标签与 `GALLERY_MATERIAL_TAGS`（不进未归类、不能放进分类） | keywords: 系统标签列表, 标签库排除, system-tag-list, tag-library-exclusion
   - `GalleryService.normalizeTags(tags)` — 去井号、去空白并去重规整标签 | keywords: 标签规整, 标签去重, tag-normalization, tag-deduplication
   - `GalleryService.buildImageTypeFilter(scopeKey, imageType, requestedTags?)` — 构造图片类型数据库过滤；普通图排除拼图、封面标签与 `GALLERY_MATERIAL_TAGS`，但调用方明确要筛的标签不排除（如设计编辑器手动选「画布成品」），`material` 素材图正好取反；标签部分换算为图片 ID 条件 | keywords: 普通图筛选, AI素材排除, regular-image-filter, exclude-ai-material
@@ -566,7 +583,7 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
   - `GalleryService.listTopTagsWithCount(input)` — 按图片数倒序列出热门标签（排除已使用），计数在关联表完成 | keywords: 热门标签推荐, 按图片数排行, list-top-tags, tag-count-ranking
   - `markUsedBatch`: 批量标记图片为已使用 (isUsed=true,usedAt=now),生成图组/拼图完成后调用,reset=true 可反向重置/mark images as used
   - `GalleryService.updateTagsBatch({ userId?, tenantId?, ids, addTags?, removeTags? })` — 批量为当前租户可见图片增删标签 | keywords: 批量改标签, 租户可见范围, batch-update-tags, tenant-visibility
-  - `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片(记录+本地原图/缩略图文件) | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
+  - `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片记录并清理原图与本地缩略图 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
   - `deleteManyImages({ userId?, tenantId?, ids })`: 批量删除当前租户可见图片,逐条复用单删逻辑互不阻断,返回 {deleted, failed, deletedIds} | keywords: gallery batch delete images, 图库批量删除
 
 **gallery-group.service.ts**
@@ -682,6 +699,6 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
 
 **gallery.module.ts**
 
-图库模块定义。导入 `AiAgentModule` 以复用 `AgentService` 的生图运行时(ai-agent 不反向依赖 gallery,无循环)。
+图库模块定义。导入 `AiAgentModule` 以复用 `AgentService` 的生图运行时，导入 `VideoLibraryModule` 以复用 `OssStorageService`。
 
 - **关键词**: module, ai-agent, image-generate

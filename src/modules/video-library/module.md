@@ -82,7 +82,7 @@ OSS 配置来源: 优先后台「阿里云配置」（[aliyun-config 模块](../
 - `isConfigured()` — 判断配置是否齐全 | keywords: OSS已配置, oss-configured
 - `requireConfig()` — 配置缺失直接 503，不降级本地磁盘 | keywords: OSS配置校验, require-oss-config
 - `maxBytesOf(scene)` — 按场景取单文件上限；`drive`（团队网盘）取 `NETDISK_MAX_FILE_BYTES`，默认 1GB | keywords: 上传大小上限, max-upload-bytes
-- `buildObjectKey(input)` — 生成对象键，文件名只留扩展名防穿越 | keywords: 对象键生成, 路径穿越防护, build-object-key, path-traversal-guard
+- `buildObjectKey(input)` — 生成对象键，文件名只留扩展名；服务端图库上传使用 `gallery` 场景 | keywords: 对象键生成, 路径穿越防护, build-object-key, path-traversal-guard
 - `publicUrl(key)` — 拼可访问地址，优先 CDN 域名 | keywords: 可访问地址, CDN域名, public-url, cdn-domain
 - `createUploadTicket(input)` — 签发 PostObject 票据 | keywords: 直传票据, 直传签名, upload-ticket, post-policy-signature
 - `readExpireSeconds()` — 读票据有效期 | keywords: 票据有效期, ticket-expire-seconds

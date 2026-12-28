@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Db, ObjectId } from 'mongodb';
-import { promises as fs } from 'node:fs';
 import type { z } from 'zod';
 import { ArticleLibraryService } from '../../article-library/services/article-library.service.js';
 import { ArticleService } from '../../article-library/services/article.service.js';
@@ -30,7 +29,7 @@ import {
 } from '../tenant-mcp.tools.js';
 import { TenantMcpDouyinToolsService } from './tenant-mcp-douyin-tools.service.js';
 import { TenantMcpDriveToolsService } from './tenant-mcp-drive-tools.service.js';
-import { saveMcpImageFile } from './tenant-mcp-image.js';
+import { prepareMcpImage } from './tenant-mcp-image.js';
 
 /** @keyword-en mcp-tool-execution, tenant-isolation */
 @Injectable()
@@ -130,25 +129,16 @@ export class TenantMcpToolsService {
     principal: TenantMcpPrincipal,
     input: z.infer<typeof TENANT_MCP_TOOLS.image_upload.schema>,
   ) {
-    const file = await saveMcpImageFile(input.base64);
-    try {
-      const [image] = await this.gallery.createMany([
-        {
-          userId: principal.username,
-          tenantId: principal.tenantId,
-          scope: 'tenant',
-          originalName: input.originalName,
-          ...file,
-          source: 'upload',
-          tags: input.tags,
-          description: input.description,
-        },
-      ]);
-      return { image: this.imageView(image) };
-    } catch (error) {
-      await fs.unlink(file.absPath).catch(() => undefined);
-      throw error;
-    }
+    const file = await prepareMcpImage(input.base64);
+    const image = await this.gallery.createOssImage({
+      userId: principal.username,
+      tenantId: principal.tenantId,
+      originalName: input.originalName,
+      ...file,
+      tags: input.tags,
+      description: input.description,
+    });
+    return { image: this.imageView(image) };
   }
 
   /** @keyword-en mcp-article-create, article-intake */
