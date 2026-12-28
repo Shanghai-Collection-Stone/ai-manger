@@ -50,7 +50,7 @@ export type DriveUploadTarget =
 
 /**
  * @description 网盘存储层：按配置在本地磁盘与 OSS 间选择(默认 OSS 配齐用 OSS，否则本地)，统一写入、读取、删除、签名下载与直传目标。
- *   本地模式的直传/下载走 `api/drive/transfer` 的 HMAC 令牌，密钥取 `NETDISK_TRANSFER_SECRET`，其次 `ADMIN_JWT_SECRET`。
+ *   本地模式的直传/下载走 `api/amber/transfer` 的 HMAC 令牌，密钥取 `NETDISK_TRANSFER_SECRET`，其次 `ADMIN_JWT_SECRET`。
  * @keyword-en drive storage service
  * @keyword-cn 网盘存储层
  */
@@ -234,7 +234,7 @@ export class DriveStorageService {
   }
 
   /**
-   * @description 签一个有时效的下载链接：OSS 为对象签名链接，本地为 `api/drive/transfer/download/<令牌>`
+   * @description 签一个有时效的下载链接：OSS 为对象签名链接，本地为 `api/amber/transfer/download/<令牌>`
    * @keyword-en drive download url
    * @keyword-cn 签名下载链接
    */
@@ -266,7 +266,7 @@ export class DriveStorageService {
       ...(options.inline ? { i: 1 as const } : {}),
     });
     return {
-      url: `${this.appBase()}/api/drive/transfer/download/${token}`,
+      url: `${this.appBase()}/api/amber/transfer/download/${token}`,
       expiresAt,
     };
   }
@@ -302,7 +302,7 @@ export class DriveStorageService {
       u: session._id.toHexString(),
       e: Math.floor(session.expiresAt.getTime() / 1000),
     });
-    const url = `${this.appBase()}/api/drive/transfer/upload/${token}`;
+    const url = `${this.appBase()}/api/amber/transfer/upload/${token}`;
     return {
       method: 'PUT',
       url,

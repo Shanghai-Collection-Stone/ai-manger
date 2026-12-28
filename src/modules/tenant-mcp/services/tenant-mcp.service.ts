@@ -16,6 +16,11 @@ import {
 } from 'node:crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
 import type { AdminUserEntity } from '../../admin/entities/admin.entity.js';
+import {
+  isPlatformScope,
+  memoryScopeOf,
+  userInScope,
+} from '../../netdisk/services/drive-scope.js';
 import type {
   TenantMcpEndpoint,
   TenantMcpKey,
@@ -38,14 +43,14 @@ export const PERSONAL_LINK_LIMIT = 10;
 const ADMIN_ROLES = ['super_admin', 'tenant_admin'];
 
 /**
- * @description 个人链接档位展开成团队记忆工具名：只读档只含只读的 memory_ 工具，读写档含全部 memory_ 工具(新增工具自动生效)
+ * @description 个人链接档位展开成 Amber 工具名：只读档只含只读的 amber_ 工具，读写档含全部 amber_ 工具(新增工具自动生效)
  * @keyword-cn 个人链接权限, 网盘工具档位
  * @keyword-en personal-link-permissions, drive-tool-access
  */
 export function personalPermissions(access: TenantMcpPersonalAccess): string[] {
   return (Object.keys(TENANT_MCP_TOOLS) as TenantMcpToolName[]).filter(
     (name) =>
-      name.startsWith('memory_') &&
+      name.startsWith('amber_') &&
       (access === 'write' || TENANT_MCP_TOOL_META[name].readOnly === true),
   );
 }
@@ -534,17 +539,20 @@ export class TenantMcpService implements OnModuleInit {
         enabled: true,
         deletedAt: { $exists: false },
       });
-    const tenant = await this.db
-      .collection('sass_tenants')
-      .findOne(
-        { _id: this.objectId(key.tenantId) },
-        { projection: { _id: 1 } },
-      );
     const personal = key.personal === true;
+    // 平台空间不对应租户记录，只有个人链接（只开放 Amber 工具）能用；其余密钥必须属于真实租户
+    const tenant = isPlatformScope(key.tenantId)
+      ? personal
+      : await this.db
+          .collection('sass_tenants')
+          .findOne(
+            { _id: this.objectId(key.tenantId) },
+            { projection: { _id: 1 } },
+          );
     const ownerValid =
       !!owner &&
       (personal
-        ? owner.tenantId === key.tenantId &&
+        ? userInScope(owner, key.tenantId) &&
           endpoint?.purpose === PERSONAL_PURPOSE
         : ADMIN_ROLES.includes(owner.role) &&
           (owner.role === 'super_admin' || owner.tenantId === key.tenantId) &&
@@ -579,17 +587,17 @@ export class TenantMcpService implements OnModuleInit {
   // ───────────── 成员个人网盘链接(谁生成用谁的) ─────────────
 
   /**
-   * @description 个人链接只给租户成员：取登录用户所属租户，平台超管(不属于租户)拒绝
+   * @description 个人链接所在的 Amber 空间：租户成员是本租户，平台账号(不带租户)是平台自己的空间
    * @keyword-cn 个人链接租户
    * @keyword-en personal-link-tenant
    */
   private personalTenant(user: AdminUserEntity): string {
-    const tenantId = user.tenantId;
-    if (!tenantId || !ObjectId.isValid(tenantId))
+    const scope = memoryScopeOf(user.tenantId);
+    if (!isPlatformScope(scope) && !ObjectId.isValid(scope))
       throw new ForbiddenException(
-        'MCP_PERSONAL_MEMBER_ONLY：个人 AI 链接只给租户成员用；平台管理员请在后台「MCP 接入」里建密钥',
+        'MCP_PERSONAL_MEMBER_ONLY：账号所属租户不正确，不能生成 AI 链接',
       );
-    return tenantId;
+    return scope;
   }
 
   /**
@@ -608,7 +616,10 @@ export class TenantMcpService implements OnModuleInit {
       return this.personalTenant(user);
     }
     const tenantId = requested || user.tenantId;
-    if (!tenantId || !ObjectId.isValid(tenantId))
+    if (
+      !tenantId ||
+      (!isPlatformScope(tenantId) && !ObjectId.isValid(tenantId))
+    )
       throw new BadRequestException('TENANT_ID_REQUIRED');
     return tenantId;
   }
@@ -880,7 +891,7 @@ export class TenantMcpService implements OnModuleInit {
               owner &&
               owner.enabled &&
               !owner.deletedAt &&
-              owner.tenantId === tenantId,
+              userInScope(owner, tenantId),
             ),
           },
         };

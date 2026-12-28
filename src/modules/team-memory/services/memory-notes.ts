@@ -9,7 +9,7 @@ import {
 } from '../team-memory.constants.js';
 
 /**
- * @description 团队记忆自动整理的笔记模板（纯函数）：作品笔记与 AI 分类笔记。系统每次整理整篇重写，
+ * @description Amber 自动整理的笔记模板（纯函数）：作品笔记与 AI 分类笔记。系统每次整理整篇重写，
  *   但「## 我的笔记」/「## 补充」这一节及之后的内容原样保留，frontmatter 里系统不认识的属性也保留，人和 AI 可以放心往里写。
  * @keyword-cn 作品笔记模板, 分类笔记模板
  * @keyword-en work-note-template, category-note-template
@@ -345,7 +345,7 @@ export function buildPreferenceNote(
     `${PREFERENCE_USER_SECTION}\n`;
   const parts = [
     `# ${input.name}偏好`,
-    '> 由「AI 整理」根据你自己最近的操作记录自动总结。AI 生成文章或脚本时会参考「自动总结」和「我的补充」，两者冲突时听「我的补充」；「我的补充」这一节及之后由你来写，整理时原样保留。不想按偏好出稿，可以在团队记忆「偏好数据」页关掉。',
+    '> 由「AI 整理」根据你自己最近的操作记录自动总结。AI 生成文章或脚本时会参考「自动总结」和「我的补充」，两者冲突时听「我的补充」；「我的补充」这一节及之后由你来写，整理时原样保留。不想按偏好出稿，可以在 Amber「偏好数据」页关掉。',
     PREFERENCE_AUTO_SECTION,
     ...auto,
     '## 依据',

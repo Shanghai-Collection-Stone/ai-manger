@@ -37,8 +37,8 @@
 - `GalleryGroupService.listAccessibleGroups(userId,tenantId?,tag?,limit?)` — 查询租户可见分组并在数据库投影中去除向量 | keywords: 租户分组列表, 不返回向量, tenant-group-list, omit-embedding
 
 - `GalleryController.upload(files, body, req)` — 上传图片并写入图库记录，先修正 multipart 中文原文件名乱码，支持批量写入备注与 AI 人脸保护状态；`clientPreprocess` 仍按文件下标和原名校验，命中后跳过重复压缩与尺寸读取 | keywords: 图库上传, 图片元数据, 上传文件名, gallery-upload, image-metadata, upload-filename
-- `GalleryController.list({ userId?, tenantId?, groupId?, tag?, tags?, imageType?, cursorId?, limit?, sortOrder?, sort?, favoriteOnly?, offset?, keyword? })` — 返回图库图片，游标按创建时间与 ID 复合定位，支持多标签、关键词、随机和收藏优先排序 | keywords: 图库多条件排序, 多标签筛选, 关键词搜索, gallery-multi-sort, multi-tag-filter, keyword-search
-- `GalleryController.stats(req)` — 精确统计当前作用域图片（含素材图）、其中的素材图 `materials`、收藏、分组与标签数量 | keywords: 图库精确统计, 租户可见范围, gallery-exact-stats, tenant-visibility
+- `GalleryController.list(..., view?)` — 按图库浏览范围、标签、分组和关键词查询图片，支持游标分页、随机和收藏优先排序 | keywords: 图库多条件排序, 多标签筛选, 关键词搜索, gallery-multi-sort, multi-tag-filter, keyword-search
+- `GalleryController.stats(req, view?)` — 精确统计图片、收藏、分组与标签，图片库模式另返回用户上传数 | keywords: 图库精确统计, 租户可见范围, gallery-exact-stats, tenant-visibility
 - `GalleryController.updateImagesMetaBatch(body, req)` — 批量更新可见图片的备注、收藏、人脸保护和标签 | keywords: 批量图片元数据, 作用域鉴权, batch-image-metadata, scope-authorization
 - `GalleryController.updateImageMeta(id, body, req)` — 更新单张可见图片的备注、收藏、人脸保护和标签 | keywords: 单图图片元数据, 作用域鉴权, single-image-metadata, scope-authorization
 - `GalleryController.similarImages(id, limit, req)` — 读取向量相似图并在向量不可用时按共同标签兜底 | keywords: 相似图片, 标签相似兜底, similar-images, tag-similarity-fallback
@@ -63,6 +63,8 @@
 - `AI_GENERATED_IMAGE_TAG` — AI 生成图片与素材面板共用的固定图库标签 | keywords: AI素材标签, ai-material-tag
 - `GALLERY_MATERIAL_TAGS` — 标记「素材图」的系统标签：`ai素材`、`探店连续生成尾帧`、`抖音探店人脸`、`抖音探店人物首帧`、`我的素材`（设计编辑器素材面板上传）、`画布成品` 与旧版 `灵感画布`（画布保存的成品），与写入方逐字一致；全部图片默认不显示，统一在「素材图」里看 | keywords: 素材图标签, 生成素材标签, material-image-tags, generated-material-tags
 - `GalleryImageType` — 图库图片类型 `all` / `regular`（不含拼图、封面与素材图）/ `collage` / `material`（拼图、封面与素材图标签） | keywords: 图库图片类型, 素材图类型, gallery-image-type, material-image-type
+- `GALLERY_VIDEO_FRAME_TAGS` — 抖音制作流程写入的首尾帧系统标签 | keywords: 抖音首尾帧, 出片中间图, douyin-frame-tags, internal-video-frames
+- `GalleryView` — 图库浏览范围，`library` 为可浏览图片，`uploads` 仅含用户上传 | keywords: 图库浏览范围, 用户上传图片, gallery-view, user-uploaded-images
 - `normalizeGalleryUploadFilename(name)` — 将 latin1 误解码的 UTF-8 中文文件名还原，已正确解码或转换无效时保留原值 | keywords: 上传文件名, 中文乱码修复, upload-filename, mojibake-repair
 - `AI_GENERATED_IMAGE_TAG` — AI 生成图片固定标签「ai素材」 | keywords: AI素材标签, ai-material-tag
 - `resolveGeneratedImageFile(imagePath)` — 生图相对地址转落盘文件信息，拒绝外链与穿越路径 | keywords: 解析生图落盘路径, 防目录穿越, resolve-generated-image-file, path-traversal-guard
@@ -74,11 +76,11 @@
 - `createListCollection(cursorImage)` — 创建记录列表查询条件、可指定游标图片的集合替身 | keywords: 列表查询替身, 游标图片, list-query-double, cursor-image
 - `listClauses(images, options, tagLinks?)` — 执行一次图片列表查询并返回过滤子条件 | keywords: 执行列表查询, 查询子条件, run-list-query, query-clauses
 - `GalleryService.ensureIndexes()` — 初始化图库索引，覆盖创建时间分页、拼图/已使用/按用户分组只取 ID 的覆盖索引；收藏排序只保留含创建时间与业务 ID 的完整键，删除较短前缀索引与已不用的数组标签索引 | keywords: 图库索引, 收藏排序, gallery-indexes, favorite-sorting
-- `GalleryService.createMany(inputs)` — 批量创建图片并写入元数据默认值，标签规整后写入关联表；向量服务不可用时向量存空数组 | keywords: 图片批量创建, 元数据默认值, batch-image-create, metadata-defaults
+- `GalleryService.createMany(inputs)` — 批量写入图片来源与元数据，标签写入关联表，抖音首尾帧标为出片中间图 | keywords: 图片批量创建, 元数据默认值, batch-image-create, metadata-defaults
 - `GalleryService.findAccessibleImages(userId, tenantId?, options?)` — 按租户可见性过滤图片，最新/最早按 `createdAt + id` 复合游标翻页并支持关键词、多条件排序与筛选 | keywords: 租户图片查询, 图库多条件排序, 复合游标, 关键词搜索, tenant-image-query, gallery-multi-sort, keyset-cursor, keyword-search
 - `GalleryService.buildCreatedAtCursorClause(scope, cursorId, direction)` — 按游标图片的创建时间与 ID 构造复合游标条件，游标图片不可见时回退为只比较 ID | keywords: 复合游标, 创建时间分页, keyset-cursor, created-at-pagination
 - `GalleryService.buildKeywordClause(keyword)` — 把搜索词转成原文件名、文件名、描述与备注的不区分大小写包含匹配 | keywords: 关键词搜索, 文件名备注匹配, keyword-search, name-note-match
-- `GalleryService.getAccessibleStats(userId, tenantId?)` — 精确统计可见图片（含素材图）、其中的素材图、收藏与去重标签；标签数只扫关联表索引 | keywords: 图库精确统计, 可见范围计数, gallery-exact-stats, visibility-count
+- `GalleryService.getAccessibleStats(userId, tenantId?, libraryView?)` — 统计可见图片、收藏与标签，图片库模式用列表口径并提供上传数 | keywords: 图库精确统计, 可见范围计数, gallery-exact-stats, visibility-count
 - `GalleryService.updateImageMeta(input)` — 更新单张可见图片的元数据 | keywords: 单图元数据更新, 图片可见范围, single-image-metadata, image-visibility
 - `GalleryService.updateImagesMetaBatch(input)` — 批量更新可见图片并按行去重追加备注 | keywords: 批量元数据更新, 备注按行去重, batch-image-metadata, deduplicate-note-lines
 - `GalleryService.appendNoteLines(current, incoming)` — 追加非重复备注行并限制总长度 | keywords: 备注追加, 文本去重, append-note, text-deduplication
@@ -104,6 +106,7 @@
 - `GalleryService.getSystemTags()` — 返回标签库统计需要排除的系统标签：封面类标签与 `GALLERY_MATERIAL_TAGS`（不进未归类、不能放进分类） | keywords: 系统标签列表, 标签库排除, system-tag-list, tag-library-exclusion
 - `GalleryService.normalizeTags(tags)` — 去井号、去空白并去重规整标签 | keywords: 标签规整, 标签去重, tag-normalization, tag-deduplication
 - `GalleryService.buildImageTypeFilter(scopeKey, imageType, requestedTags?)` — 构造图片类型数据库过滤；普通图排除拼图、封面标签与 `GALLERY_MATERIAL_TAGS`，但调用方明确要筛的标签不排除（如设计编辑器手动选「画布成品」），`material` 素材图正好取反；标签部分换算为图片 ID 条件 | keywords: 普通图筛选, AI素材排除, regular-image-filter, exclude-ai-material
+- `GalleryService.buildGalleryViewFilter(scopeKey, view)` — 按图片来源筛选图库导航，兼容按标签、原名和描述识别的历史记录 | keywords: 图库来源筛选, 首尾帧排除, gallery-source-filter, exclude-video-frames
 - `GalleryService.matchesImageType(image, imageType)` — 在相似图内存结果中执行同口径图片类型过滤（含 `material`） | keywords: 普通图内存筛选, AI素材排除, in-memory-image-filter, exclude-ai-material
 - `GalleryService.rebuildEmbeddings({ userId?, tenantId?, startId?, limit? })` — 批量重建当前租户可见图片的向量，向量服务返回全 0 的不写入、保留原向量 | keywords: 重建向量, 租户可见范围, rebuild-embeddings, tenant-visibility
 - `GalleryService.searchSimilar(query, userId?, tenantId?, limit?, minScore?, imageType?)` — 文本语义检索图片；查询向量全 0（向量服务没配置或失败）时直接返回空，不读库 | keywords: 图片语义检索, 无效向量短路, image-vector-search, skip-zero-query
@@ -206,6 +209,12 @@
 | 生成素材标签 | generated-material-tags |
 | 图库图片类型 | gallery-image-type |
 | 素材图类型 | material-image-type |
+| 抖音首尾帧 | douyin-frame-tags |
+| 出片中间图 | internal-video-frames |
+| 图库浏览范围 | gallery-view |
+| 用户上传图片 | user-uploaded-images |
+| 图库来源筛选 | gallery-source-filter |
+| 首尾帧排除 | exclude-video-frames |
 | 系统封面标签 | system-cover-tags |
 | 图库标签 | gallery-tags |
 | 中文乱码修复 | mojibake-repair |
@@ -389,7 +398,7 @@
 
 ## 类型导出 (Type Exports)
 
-`GalleryImageEntity`、`GalleryPublicImage`、`GalleryGroupEntity` 及对应请求类型；公开图片排除 Mongo 主键与向量。`GalleryImageDocument` 为图片实际落库形状（不含 `tags`）；`GalleryTagEntity` / `GalleryImageTagEntity` 为标签字典与图片标签关联；`resolveGalleryTagScopeKey`、`GALLERY_PLATFORM_SCOPE_KEY` 供标签库与迁移脚本共用作用域口径。
+`GalleryImageEntity`、`GalleryPublicImage`、`GalleryGroupEntity` 及对应请求类型；公开图片排除 Mongo 主键与向量。`GalleryImageDocument` 为图片实际落库形状（不含 `tags`）；`GalleryView` 为图库浏览范围；`GalleryTagEntity` / `GalleryImageTagEntity` 为标签字典与图片标签关联；`resolveGalleryTagScopeKey`、`GALLERY_PLATFORM_SCOPE_KEY` 供标签库与迁移脚本共用作用域口径。
 
 ## 模块功能描述 (Module Feature Description)
 
@@ -423,8 +432,8 @@
   - `updateGroup`: `POST groups/:id` 改名或改描述标签；必须带 token，只能改 token 用户本租户的分组（不存在或属于他人返回 404）；系统固定分组（如场景图库）拒绝改名
   - `deleteGroup`: `POST groups/:id/delete` 删除分组；必须带 token，只能删 token 用户本租户的分组（不存在或属于他人返回 404）；系统固定分组（如场景图库）拒绝删除
   - `requireAccessibleGroup`: 改名与删除共用的归属校验，口径与 `GET groups` 一致
-  - `GalleryController.list({ userId?, tenantId?, groupId?, tag?, tags?, imageType?, cursorId?, limit?, sortOrder?, sort?, favoriteOnly?, offset?, keyword? })` — 返回图库图片，游标按创建时间与 ID 复合定位，支持多标签、关键词、随机和收藏优先排序 | keywords: 图库多条件排序, 多标签筛选, 关键词搜索, gallery-multi-sort, multi-tag-filter, keyword-search
-  - `GalleryController.stats(req)` — 精确统计当前作用域图片（含素材图）、其中的素材图 `materials`、收藏、分组与标签数量 | keywords: 图库精确统计, 租户可见范围, gallery-exact-stats, tenant-visibility
+  - `GalleryController.list(..., view?)` — 按图库浏览范围、标签、分组和关键词查询图片，支持游标分页、随机和收藏优先排序 | keywords: 图库多条件排序, 多标签筛选, 关键词搜索, gallery-multi-sort, multi-tag-filter, keyword-search
+  - `GalleryController.stats(req, view?)` — 精确统计图片、收藏、分组与标签，图片库模式另返回用户上传数 | keywords: 图库精确统计, 租户可见范围, gallery-exact-stats, tenant-visibility
   - `GalleryController.updateImagesMetaBatch(body, req)` — 批量更新可见图片的备注、收藏、人脸保护和标签 | keywords: 批量图片元数据, 作用域鉴权, batch-image-metadata, scope-authorization
   - `GalleryController.updateImageMeta(id, body, req)` — 更新单张可见图片的备注、收藏、人脸保护和标签 | keywords: 单图图片元数据, 作用域鉴权, single-image-metadata, scope-authorization
   - `GalleryController.similarImages(id, limit, req)` — 读取向量相似图并在向量不可用时按共同标签兜底 | keywords: 相似图片, 标签相似兜底, similar-images, tag-similarity-fallback
@@ -516,7 +525,7 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
 - **关键词**: image, service, isUsed, capacity, mark-used, top-tags
 - **函数**:
 - `GalleryService.ensureIndexes()` — 初始化图库索引，覆盖创建时间分页、拼图/已使用/按用户分组只取 ID 的覆盖索引；收藏排序只保留含创建时间与业务 ID 的完整键，删除较短前缀索引与已不用的数组标签索引 | keywords: 图库索引, 收藏排序, gallery-indexes, favorite-sorting
-  - `GalleryService.createMany(inputs)` — 批量创建图片并写入元数据默认值，标签规整后写入关联表；向量服务不可用时向量存空数组 | keywords: 图片批量创建, 元数据默认值, batch-image-create, metadata-defaults
+  - `GalleryService.createMany(inputs)` — 批量写入图片来源与元数据，标签写入关联表，抖音首尾帧标为出片中间图 | keywords: 图片批量创建, 元数据默认值, batch-image-create, metadata-defaults
   - `GalleryService.list(userId?, groupId?, tag?, cursorId?, limit?)` — 旧版按用户/分组/标签列图，按自增 ID 游标分页 | keywords: 旧版图片列表, ID游标分页, legacy-image-list, id-cursor-pagination
   - `GalleryService.scopeKeyOf(tenantId?)` — 当前租户可见范围对应的标签作用域键 | keywords: 图片标签作用域, 租户作用域键, image-tag-scope, tenant-scope-key
   - `GalleryService.attachTags(rows)` — 从关联表批量回填图片 `tags`；迁移过渡期文档上还留着旧数组时以旧数组为准 | keywords: 回填图片标签, 旧数组兼容, attach-image-tags, legacy-array-compat
@@ -532,7 +541,7 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
   - `GalleryService.findAccessibleImages(userId, tenantId?, options?)` — 按租户可见性过滤图片，最新/最早按 `createdAt + id` 复合游标翻页并支持关键词、多条件排序与筛选 | keywords: 租户图片查询, 图库多条件排序, 复合游标, 关键词搜索, tenant-image-query, gallery-multi-sort, keyset-cursor, keyword-search
   - `GalleryService.buildCreatedAtCursorClause(scope, cursorId, direction)` — 按游标图片的创建时间与 ID 构造复合游标条件，游标图片不可见时回退为只比较 ID | keywords: 复合游标, 创建时间分页, keyset-cursor, created-at-pagination
   - `GalleryService.buildKeywordClause(keyword)` — 把搜索词转成原文件名、文件名、描述与备注的不区分大小写包含匹配 | keywords: 关键词搜索, 文件名备注匹配, keyword-search, name-note-match
-  - `GalleryService.getAccessibleStats(userId, tenantId?)` — 精确统计可见图片（含素材图）、其中的素材图、收藏与去重标签；标签数只扫关联表索引 | keywords: 图库精确统计, 可见范围计数, gallery-exact-stats, visibility-count
+  - `GalleryService.getAccessibleStats(userId, tenantId?, libraryView?)` — 统计可见图片、收藏与标签，图片库模式用列表口径并提供上传数 | keywords: 图库精确统计, 可见范围计数, gallery-exact-stats, visibility-count
   - `GalleryService.updateImageMeta(input)` — 更新单张可见图片的元数据 | keywords: 单图元数据更新, 图片可见范围, single-image-metadata, image-visibility
   - `GalleryService.updateImagesMetaBatch(input)` — 批量更新可见图片并按行去重追加备注 | keywords: 批量元数据更新, 备注按行去重, batch-image-metadata, deduplicate-note-lines
   - `GalleryService.appendNoteLines(current, incoming)` — 追加非重复备注行并限制总长度 | keywords: 备注追加, 文本去重, append-note, text-deduplication
@@ -585,7 +594,9 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
 
 图片实体（字段：id, userId, scope, tenantId, groupId, originalName, fileName, url, thumbFileName, thumbUrl, absPath, mimeType, size, width, height, isPortrait, tags, description, **favorite**, **favoritedAt**, **note**, **aiFaceProtected**, isCollage, collageSourceImageIds, collageMeta, **isUsed**, **usedAt**, embedding, createdAt, updatedAt）。其中 `tags` 不落库，由标签关联表回填；落库形状为 `GalleryImageDocument`。`embedding` 只存有效向量，向量服务不可用时为空数组。历史数据缺少 `favorite` / `note` / `aiFaceProtected` 时对外分别按 `false` / `''` / `false` 返回；`isUsed=true` 表示该图已被动态拼图/生图组消耗,默认 searchByTags/sampleRandom 不再命中。
 
-图片类型口径：`imageType=regular` 同时排除 `isCollage=true`、系统封面标签与 `GALLERY_MATERIAL_TAGS`（`ai素材`、探店出片过程存下的尾帧、出镜人脸照与人物首帧、设计素材 `我的素材`、画布成品 `画布成品` / `灵感画布`），列表请求明确按其中某个标签筛选时不排除该标签；`imageType=material` 正好取反，供工作台图库「素材图」入口使用，`GET stats` 另返回 `materials` 计数；该过滤被图库列表、标签搜索、可用量统计、热门标签、随机采样与相似图结果共同复用，`collage` 口径不变。
+图片类型口径：`imageType=regular` 排除拼图、系统封面及 `GALLERY_MATERIAL_TAGS` 标记的图片，显式查询某个素材图标签时可选到相应图片。`imageType=material` 取反，`GET /gallery/stats` 返回对应 `materials` 计数。
+
+桌面图库通过 `GET /gallery?view=library` 浏览全部图片，通过 `view=uploads` 浏览用户上传。两者都排除出片过程自动生成的首尾帧，且可叠加标签、分组和收藏条件。新记录经 `source` 保存上传、生成或出片中间图的来源；旧记录按系统标签、原始尾帧文件名和首帧描述兼容。`GET /gallery/stats?view=library` 按同一过滤口径返回 `images`、`favorites` 与 `uploads`。出片读取已有首尾帧仍使用图片 ID。
 
 - **关键词**: entity, image, width, height, isPortrait, isUsed, usedAt
 

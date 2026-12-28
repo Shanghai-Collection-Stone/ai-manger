@@ -703,14 +703,17 @@ export class DouyinWorkbenchController {
   }
 
   /**
-   * @description 可选的预设版式模板（`scene-templates/` 里的文件）：ID、名字、气质描述、适合题材与最接近的内置风格，给风格下拉框用。
+   * @description 启用的预设版式模板（`scene-templates/` 里的文件，第一个是默认模板）：ID、名字、气质描述、适合题材与最接近的内置风格，以及启用的内置风格，给风格下拉框用。
    * @keyword-cn 预设模板列表接口, 风格下拉
    * @keyword-en list-scene-templates-api, style-picker
    */
   @Get('scene-templates')
   @RequirePermission('read', 'DouyinWorkbench')
   listSceneTemplates() {
-    return { templates: this.scenes.listTemplates() };
+    return {
+      templates: this.scenes.listTemplates(),
+      styles: this.scenes.listStyles(),
+    };
   }
 
   /**

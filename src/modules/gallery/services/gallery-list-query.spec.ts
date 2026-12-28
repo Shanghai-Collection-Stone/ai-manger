@@ -1,4 +1,4 @@
-import { GALLERY_MATERIAL_TAGS } from '../gallery.constants.js';
+import { GALLERY_MATERIAL_TAGS, GALLERY_VIDEO_FRAME_TAGS } from '../gallery.constants.js';
 import { GALLERY_COVER_TAGS, GalleryService } from './gallery.service.js';
 
 /**
@@ -16,6 +16,7 @@ function createListCollection(cursorImage: Record<string, unknown> | null) {
   return {
     find: jest.fn().mockReturnValue(cursor),
     findOne: jest.fn().mockResolvedValue(cursorImage),
+    countDocuments: jest.fn().mockResolvedValue(5),
     cursor,
   };
 }
@@ -27,9 +28,10 @@ function createListCollection(cursorImage: Record<string, unknown> | null) {
  */
 function createTagLinks() {
   return {
-    imageIdsWithAnyTag: jest.fn().mockResolvedValue([7, 8]),
+    imageIdsWithAnyTag: jest.fn<Promise<number[]>, [string, string[]]>().mockResolvedValue([7, 8]),
     imageIdsWithAllTags: jest.fn().mockResolvedValue([8]),
     tagsByImageIds: jest.fn().mockResolvedValue(new Map()),
+    countDistinctTags: jest.fn().mockResolvedValue(3),
   };
 }
 
@@ -159,6 +161,50 @@ describe('图库列表复合游标与关键词搜索', () => {
       '日落',
     ]);
     expect(clauses).toContainEqual({ id: { $in: [8] } });
+  });
+
+  it('图片库按分组、标签和收藏浏览时，仍排除新旧抖音首尾帧', async () => {
+    const links = createTagLinks();
+    const clauses = await listClauses(createListCollection(null), {
+      view: 'library',
+      groupId: 5,
+      tags: ['海边'],
+      favoriteOnly: true,
+    }, links);
+    expect(links.imageIdsWithAnyTag).toHaveBeenCalledWith('tenant:tenant', [...GALLERY_VIDEO_FRAME_TAGS]);
+    expect(clauses).toEqual(expect.arrayContaining([
+      { groupId: 5 },
+      { favorite: true },
+      { id: { $in: [8] } },
+      { $or: [
+        { source: { $in: ['upload', 'generated'] } },
+        { source: { $exists: false }, $nor: [
+          { id: { $in: [7, 8] } },
+          { originalName: { $regex: '^探店尾帧-[0-9]+\\.jpg$' } },
+          { description: { $regex: '^抖音探店人物首帧[:：]' } },
+        ] },
+      ] },
+    ]));
+  });
+
+  it('素材库列表与导航计数使用相同来源条件，并保留旧的手动上传素材', async () => {
+    const images = createListCollection(null);
+    const links = createTagLinks();
+    const clauses = await listClauses(images, { view: 'uploads' }, links);
+    const [[, tags]] = links.imageIdsWithAnyTag.mock.calls;
+    expect(tags).toEqual(expect.arrayContaining([...GALLERY_VIDEO_FRAME_TAGS, 'ai素材', '画布成品']));
+    expect(tags).not.toContain('我的素材');
+    expect(tags).not.toContain('抖音探店人脸');
+    expect(clauses[1]).toEqual({ $or: [
+      { source: { $in: ['upload'] } },
+      { source: { $exists: false }, $nor: expect.arrayContaining([{ isCollage: true }]) },
+    ] });
+
+    const service = Object.create(GalleryService.prototype) as GalleryService;
+    Object.assign(service, { images, tagLinks: links });
+    await expect(service.getAccessibleStats('user', 'tenant', true)).resolves.toMatchObject({ uploads: 5 });
+    expect(images.countDocuments).toHaveBeenCalledWith({ $and: clauses });
+    await expect(service.getAccessibleStats('user', 'tenant')).resolves.not.toHaveProperty('uploads');
   });
 
   it('关键词去空白、转义正则特殊字符并匹配文件名、描述与备注', async () => {

@@ -1,16 +1,17 @@
 ---
-import DriveApp from '../ui/Drive/DriveApp.jsx';
-import '../styles/global.css';
+// 旧地址：团队记忆改名 Amber 后页面换成 amber.html，这里保留跳转，书签与旧链接不失效
 ---
 
 <!doctype html>
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>团队记忆</title>
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="refresh" content="0; url=./amber.html" />
+    <title>Amber</title>
+    <script is:inline>
+      location.replace('./amber.html' + location.search + location.hash);
+    </script>
   </head>
-  <body>
-    <DriveApp client:only="react" />
-  </body>
+  <body></body>
 </html>

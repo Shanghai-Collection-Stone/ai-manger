@@ -730,7 +730,7 @@ export class XhsTopicService {
           input.knowledgeIds,
           scope,
         ),
-        // 成员的个人偏好（团队记忆「偏好/文章生成」，本人可关）
+        // 成员的个人偏好（Amber「偏好/文章生成」，本人可关）
         preferences: await this.preferences?.promptSection(scope, ['article']),
       });
 

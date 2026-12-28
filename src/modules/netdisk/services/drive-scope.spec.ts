@@ -8,7 +8,7 @@ import {
   userInScope,
 } from './drive-scope.js';
 
-describe('团队记忆空间', () => {
+describe('Amber 空间', () => {
   const tenant = '0123456789abcdef01234567';
   const other = 'fedcba9876543210fedcba98';
 

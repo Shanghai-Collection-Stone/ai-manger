@@ -596,7 +596,7 @@ export class XhsArticleGenerationService {
           parent?.knowledgeIds,
           scope,
         ),
-        // 成员的个人偏好（团队记忆「偏好/文章生成」「偏好/编辑习惯」，本人可关）
+        // 成员的个人偏好（Amber「偏好/文章生成」「偏好/编辑习惯」，本人可关）
         preferences: await this.preferences?.promptSection(scope, [
           'article',
           'editing',

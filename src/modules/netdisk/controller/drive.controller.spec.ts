@@ -140,17 +140,20 @@ describe('团队网盘 REST 接口', () => {
 
   it('成员：总览 → 建标签 → 写笔记 → 按标签搜 → 读内容(带属性与版本) → 附件预览链接', async () => {
     const overview = await as('zhang')
-      .get('/api/v2/drive/overview')
+      .get('/api/v2/amber/overview')
       .expect(200);
     expect(overview.body.me).toMatchObject({
       home: '/成员/张三',
       isAdmin: false,
     });
+    // 旧前缀留给已发出的桌面端，同一套处理
+    const legacy = await as('zhang').get('/api/v2/drive/overview').expect(200);
+    expect(legacy.body.me).toMatchObject({ home: '/成员/张三' });
     await as('zhang')
-      .post('/api/v2/drive/tags', { name: '方案', description: '客户方案' })
+      .post('/api/v2/amber/tags', { name: '方案', description: '客户方案' })
       .expect(201);
     await as('zhang')
-      .post('/api/v2/drive/text', {
+      .post('/api/v2/amber/text', {
         path: '/成员/张三/提案.md',
         content: '# 提案',
         tags: ['方案'],
@@ -158,7 +161,7 @@ describe('团队网盘 REST 接口', () => {
       })
       .expect(201);
     const search = await as('li')
-      .get('/api/v2/drive/search?tags=方案,不存在&match=any')
+      .get('/api/v2/amber/search?tags=方案,不存在&match=any')
       .expect(200);
     expect(
       search.body.items.map((item: { path: string }) => item.path),
@@ -168,7 +171,7 @@ describe('团队网盘 REST 接口', () => {
       writable: false,
     });
     const read = await as('li')
-      .get('/api/v2/drive/read?path=/成员/张三/提案.md')
+      .get('/api/v2/amber/read?path=/成员/张三/提案.md')
       .expect(200);
     expect(read.body.content).toBe(
       '---\ntags:\n  - 方案\nsummary: 提案初稿\n---\n# 提案',
@@ -179,17 +182,17 @@ describe('团队网盘 REST 接口', () => {
     });
     // 笔记没有存储对象，不能签链接；附件可以
     const noLink = await as('li')
-      .get('/api/v2/drive/link?path=/成员/张三/提案.md&inline=1')
+      .get('/api/v2/amber/link?path=/成员/张三/提案.md&inline=1')
       .expect(400);
     expect(noLink.body.message).toContain('NOTE_NO_DOWNLOAD');
     await as('zhang')
-      .post('/api/v2/drive/text', {
+      .post('/api/v2/amber/text', {
         path: '/成员/张三/说明.txt',
         content: '纯文本附件',
       })
       .expect(201);
     const link = await as('li')
-      .get('/api/v2/drive/link?path=/成员/张三/说明.txt&inline=1')
+      .get('/api/v2/amber/link?path=/成员/张三/说明.txt&inline=1')
       .expect(200);
     const preview = await request(app.getHttpServer())
       .get(new URL(link.body.url).pathname)
@@ -200,10 +203,10 @@ describe('团队网盘 REST 接口', () => {
 
   it('他人目录只读；参数非法给出可读错误', async () => {
     await as('zhang')
-      .post('/api/v2/drive/tags', { name: '方案', description: '客户方案' })
+      .post('/api/v2/amber/tags', { name: '方案', description: '客户方案' })
       .expect(201);
     const denied = await as('li')
-      .post('/api/v2/drive/text', {
+      .post('/api/v2/amber/text', {
         path: '/成员/张三/偷写.md',
         content: 'x',
         tags: ['方案'],
@@ -211,21 +214,21 @@ describe('团队网盘 REST 接口', () => {
       .expect(403);
     expect(denied.body.message).toContain('DRIVE_READ_ONLY');
     const invalid = await as('zhang')
-      .get('/api/v2/drive/list?depth=9')
+      .get('/api/v2/amber/list?depth=9')
       .expect(400);
     expect(invalid.body.message).toContain('DRIVE_INVALID_INPUT');
     await as('zhang')
-      .get(`/api/v2/drive/overview?tenantId=${new ObjectId().toHexString()}`)
+      .get(`/api/v2/amber/overview?tenantId=${new ObjectId().toHexString()}`)
       .expect(403);
   });
 
   it('界面上传：begin → PUT → commit，文件出现在目录里', async () => {
     await as('zhang')
-      .post('/api/v2/drive/tags', { name: '视频', description: '视频素材' })
+      .post('/api/v2/amber/tags', { name: '视频', description: '视频素材' })
       .expect(201);
     const content = Buffer.from('video-bytes');
     const begin = await as('zhang')
-      .post('/api/v2/drive/uploads', {
+      .post('/api/v2/amber/uploads', {
         path: '/成员/张三/素材/a.mp4',
         sizeBytes: content.length,
         tags: ['视频'],
@@ -237,10 +240,10 @@ describe('团队网盘 REST 接口', () => {
       .send(content)
       .expect(200);
     await as('zhang')
-      .post(`/api/v2/drive/uploads/${begin.body.uploadId}/commit`, {})
+      .post(`/api/v2/amber/uploads/${begin.body.uploadId}/commit`, {})
       .expect(201);
     const list = await as('zhang')
-      .get('/api/v2/drive/list?path=/成员/张三/素材')
+      .get('/api/v2/amber/list?path=/成员/张三/素材')
       .expect(200);
     expect(list.body.items).toEqual([
       expect.objectContaining({
@@ -253,30 +256,30 @@ describe('团队网盘 REST 接口', () => {
 
   it('管理：成员不能看统计、设容量、合并标签；管理员可以', async () => {
     await as('zhang')
-      .post('/api/v2/drive/tags', { name: '方案', description: '客户方案' })
+      .post('/api/v2/amber/tags', { name: '方案', description: '客户方案' })
       .expect(201);
     await as('zhang')
-      .post('/api/v2/drive/tags', {
+      .post('/api/v2/amber/tags', {
         name: '提案',
         description: '内部提案',
         force: true,
       })
       .expect(201);
     await as('zhang')
-      .post('/api/v2/drive/text', {
+      .post('/api/v2/amber/text', {
         path: '/成员/张三/a.md',
         content: 'aaa #提案',
       })
       .expect(201);
-    await as('zhang').get('/api/v2/drive/admin/stats').expect(403);
+    await as('zhang').get('/api/v2/amber/admin/stats').expect(403);
     await as('zhang')
-      .patch('/api/v2/drive/admin/quota', { capacityBytes: 1024 })
+      .patch('/api/v2/amber/admin/quota', { capacityBytes: 1024 })
       .expect(403);
     await as('zhang')
-      .post('/api/v2/drive/tags/merge', { from: '提案', into: '方案' })
+      .post('/api/v2/amber/tags/merge', { from: '提案', into: '方案' })
       .expect(403);
 
-    const stats = await as('boss').get('/api/v2/drive/admin/stats').expect(200);
+    const stats = await as('boss').get('/api/v2/amber/admin/stats').expect(200);
     expect(
       stats.body.members.find((item: { name: string }) => item.name === '张三'),
     ).toMatchObject({ files: 1, bytes: Buffer.byteLength('aaa #提案') });
@@ -287,18 +290,18 @@ describe('团队网盘 REST 接口', () => {
     });
 
     const busy = await as('boss')
-      .post('/api/v2/drive/tags/delete', { name: '提案' })
+      .post('/api/v2/amber/tags/delete', { name: '提案' })
       .expect(409);
     expect(busy.body.message).toContain('DRIVE_TAG_IN_USE');
     const merged = await as('boss')
-      .post('/api/v2/drive/tags/merge', { from: '提案', into: '方案' })
+      .post('/api/v2/amber/tags/merge', { from: '提案', into: '方案' })
       .expect(201);
     expect(merged.body).toMatchObject({
       merged: 1,
       tag: { name: '方案', aliases: ['提案'] },
     });
     const search = await as('zhang')
-      .get('/api/v2/drive/search?tags=提案')
+      .get('/api/v2/amber/search?tags=提案')
       .expect(200);
     expect(search.body.items[0]).toMatchObject({
       path: '/成员/张三/a.md',
@@ -306,7 +309,7 @@ describe('团队网盘 REST 接口', () => {
     });
 
     await as('boss')
-      .patch('/api/v2/drive/admin/quota', { capacityBytes: 1024 })
+      .patch('/api/v2/amber/admin/quota', { capacityBytes: 1024 })
       .expect(200);
     expect(netdisk.updateRootCapacity).toHaveBeenCalledWith(
       expect.objectContaining({ username: 'boss' }),
@@ -317,15 +320,15 @@ describe('团队网盘 REST 接口', () => {
 
   it('没有文件在用的标签，创建人可以删除', async () => {
     await as('zhang')
-      .post('/api/v2/drive/tags', { name: '临时', description: '临时标签' })
+      .post('/api/v2/amber/tags', { name: '临时', description: '临时标签' })
       .expect(201);
     await as('li')
-      .post('/api/v2/drive/tags/delete', { name: '临时' })
+      .post('/api/v2/amber/tags/delete', { name: '临时' })
       .expect(403);
     await as('zhang')
-      .post('/api/v2/drive/tags/delete', { name: '临时' })
+      .post('/api/v2/amber/tags/delete', { name: '临时' })
       .expect(201);
-    const tags = await as('zhang').get('/api/v2/drive/tags').expect(200);
+    const tags = await as('zhang').get('/api/v2/amber/tags').expect(200);
     expect(tags.body.total).toBe(0);
   });
 
@@ -342,7 +345,7 @@ describe('团队网盘 REST 接口', () => {
     await record(zhangId);
     await record(liId);
 
-    const mine = await as('zhang').get('/api/v2/drive/behavior').expect(200);
+    const mine = await as('zhang').get('/api/v2/amber/behavior').expect(200);
     expect(mine.body.settings).toEqual({
       enabled: true,
       autoClassify: true,
@@ -352,11 +355,11 @@ describe('团队网盘 REST 接口', () => {
       bySource: { 'script-preference': 1 },
     });
     expect(mine.body.tenant).toBeUndefined();
-    const boss = await as('boss').get('/api/v2/drive/behavior').expect(200);
+    const boss = await as('boss').get('/api/v2/amber/behavior').expect(200);
     expect(boss.body.tenant).toMatchObject({ total: 2, members: 2 });
 
     const events = await as('zhang')
-      .get('/api/v2/drive/behavior/events?source=script-preference')
+      .get('/api/v2/amber/behavior/events?source=script-preference')
       .expect(200);
     expect(events.body.items).toHaveLength(1);
     expect(events.body.items[0]).toMatchObject({
@@ -365,56 +368,56 @@ describe('团队网盘 REST 接口', () => {
     });
 
     await as('zhang')
-      .patch('/api/v2/drive/admin/behavior', { enabled: false })
+      .patch('/api/v2/amber/admin/behavior', { enabled: false })
       .expect(403);
     await as('boss')
-      .patch('/api/v2/drive/admin/behavior', { enabled: false })
+      .patch('/api/v2/amber/admin/behavior', { enabled: false })
       .expect(200);
     await record(zhangId);
     const cleared = await as('zhang')
-      .post('/api/v2/drive/behavior/clear', {})
+      .post('/api/v2/amber/behavior/clear', {})
       .expect(201);
     expect(cleared.body).toEqual({ deleted: 1 });
-    const after = await as('boss').get('/api/v2/drive/behavior').expect(200);
+    const after = await as('boss').get('/api/v2/amber/behavior').expect(200);
     expect(after.body.settings.enabled).toBe(false);
     expect(after.body.tenant.total).toBe(1);
   });
 
   it('平台自己的空间：平台超管带 tenantId=platform、平台运营不用带；行为数据按平台（租户为空）算；租户成员进不来', async () => {
-    await as('root').get('/api/v2/drive/overview').expect(400);
+    await as('root').get('/api/v2/amber/overview').expect(400);
     await as('root')
-      .get('/api/v2/drive/overview?tenantId=PLATFORM')
+      .get('/api/v2/amber/overview?tenantId=PLATFORM')
       .expect(400);
     const root = await as('root')
-      .get('/api/v2/drive/overview?tenantId=platform')
+      .get('/api/v2/amber/overview?tenantId=platform')
       .expect(200);
     expect(root.body.me).toMatchObject({ isAdmin: true });
-    const ops = await as('ops').get('/api/v2/drive/overview').expect(200);
+    const ops = await as('ops').get('/api/v2/amber/overview').expect(200);
     expect(ops.body.me).toMatchObject({
       home: '/成员/平台运营',
       isAdmin: false,
     });
-    await as('ops').get('/api/v2/drive/overview?tenantId=platform').expect(200);
+    await as('ops').get('/api/v2/amber/overview?tenantId=platform').expect(200);
     await as('ops')
-      .get(`/api/v2/drive/overview?tenantId=${tenantId}`)
+      .get(`/api/v2/amber/overview?tenantId=${tenantId}`)
       .expect(403);
     await as('zhang')
-      .get('/api/v2/drive/overview?tenantId=platform')
+      .get('/api/v2/amber/overview?tenantId=platform')
       .expect(403);
 
     await as('ops')
-      .post('/api/v2/drive/text', {
+      .post('/api/v2/amber/text', {
         path: '/成员/平台运营/想法.md',
         content: '# 想法',
       })
       .expect(201);
     await as('root')
       .get(
-        `/api/v2/drive/read?tenantId=platform&path=${encodeURIComponent('/成员/平台运营/想法.md')}`,
+        `/api/v2/amber/read?tenantId=platform&path=${encodeURIComponent('/成员/平台运营/想法.md')}`,
       )
       .expect(200);
     const outside = await as('boss').get(
-      `/api/v2/drive/read?path=${encodeURIComponent('/成员/平台运营/想法.md')}`,
+      `/api/v2/amber/read?path=${encodeURIComponent('/成员/平台运营/想法.md')}`,
     );
     expect(outside.status).toBeGreaterThanOrEqual(400);
 
@@ -430,11 +433,11 @@ describe('团队网盘 REST 接口', () => {
         subject: 'douyin-job:j1',
         data: { jobId: 'j1' },
       });
-    const mine = await as('ops').get('/api/v2/drive/behavior').expect(200);
+    const mine = await as('ops').get('/api/v2/amber/behavior').expect(200);
     expect(mine.body.mine).toMatchObject({ total: 1 });
     expect(mine.body.tenant).toBeUndefined();
     const platform = await as('root')
-      .get('/api/v2/drive/behavior?tenantId=platform')
+      .get('/api/v2/amber/behavior?tenantId=platform')
       .expect(200);
     expect(platform.body.tenant).toMatchObject({ total: 1, members: 1 });
   });

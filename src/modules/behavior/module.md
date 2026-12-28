@@ -2,8 +2,8 @@
 
 ## 模块描述
 行为埋点模块：记录成员在生成、挑选、编辑、出片、发布、删除时的行为事件，写进只追加的 `behavior_events` 集合，
-供团队记忆的偏好笔记提炼（个人）与 AI 自动归类使用。本模块只提供写入、查询与租户采集开关，不带控制器；
-接口挂在团队记忆（网盘）控制器下（`GET api/v2/drive/behavior`、`GET behavior/events`、`POST behavior/clear`、`PATCH admin/behavior`）。
+供 Amber 的偏好笔记提炼（个人）与 AI 自动归类使用。本模块只提供写入、查询与租户采集开关，不带控制器；
+接口挂在 Amber（网盘）控制器下（`GET api/v2/amber/behavior`、`GET behavior/events`、`POST behavior/clear`、`PATCH admin/behavior`）。
 文件路径: `src/modules/behavior`
 
 - **只记个人**：事件按 `tenantId + userId` 归属，成员只能看、清空自己的；管理员只看团队汇总条数，看不到别人的明细。
@@ -11,16 +11,16 @@
   由服务按「用户名 + 租户」查一次并缓存 10 分钟。
 - **不影响主流程**：写入失败只告警；业务侧一律 `void this.behavior?.record(...)` 不等待，注入用 `@Optional()`，
   没有本模块的单测照常构造。
-- **租户开关**：`behavior_settings` 一租户一份（`scopeKey`），`enabled`（采集）与 `autoClassify`（团队记忆 AI 自动归类，见 `../team-memory/module.md`）都是没保存过默认开启，
+- **租户开关**：`behavior_settings` 一租户一份（`scopeKey`），`enabled`（采集）与 `autoClassify`（Amber AI 自动归类，见 `../team-memory/module.md`）都是没保存过默认开启，
   只传其中一个时另一个保持原值；热路径读进程内缓存 1 分钟，
   本进程保存时立即刷新，其他进程最多晚 1 分钟生效。关闭只停止记录新事件，已有数据保留。
 - **编辑合并**：编辑类事件（`*.edit`）前后快照相同不记；同一人同一对象上一次保存在 30 分钟内的并进同一条
   （保留最初 `data.before`、刷新 `data.after`、`edits` 计次）。
 - **保留期**：TTL 索引按 `createdAt` 365 天自动清理。
-- **历史记录**：团队记忆「整理历史数据」按业务数据还原开始记录之前的旧事，用 `insertHistory` 补写：带 `historyKey`（同租户唯一，部分唯一索引，重复整理不重复写）、
+- **历史记录**：Amber「整理历史数据」按业务数据还原开始记录之前的旧事，用 `insertHistory` 补写：带 `historyKey`（同租户唯一，部分唯一索引，重复整理不重复写）、
   渠道记 `system`，`createdAt` 与 `_id` 都按当时的时间生成（`objectIdAt`），所以按 `_id` 的游标（作品笔记同步、偏好笔记新记录数）不会把补的旧事当成新记录。
   `trackedSince`（最早一条非历史事件的时间）就是「开始实时记录」的时间，历史整理只补这之前的。历史相关方法的 `tenantId` 传 null 表示平台自己的数据
-  （平台空间的团队记忆）。
+  （平台空间的 Amber）。
 - **清空记号**：`clearMine` 同时在 `behavior_clears` 记下清空时间（`tenantId + userId` 唯一），历史整理不再把这之前的旧事补回来。
 
 ## 事件类型
@@ -64,10 +64,10 @@
   - `listMine`: 本人的事件(按类型 / 来源 / 对象过滤)/list my behavior events | keywords: list-my-behavior-events
   - `stats`: 近 N 天按类型与来源统计(租户或本人)/behavior event stats | keywords: behavior-event-stats
   - `clearMine`: 清空本人事件/clear my behavior events | keywords: clear-my-behavior-events
-  - `listAfter`: 某租户游标之后的指定类型事件(按 `_id` 升序，团队记忆同步作品笔记用)/events after cursor | keywords: events-after-cursor
-  - `tenantsWithEventsSince`: 某时间以来有事件的租户(团队记忆定时整理挑租户)/tenants with recent events | keywords: tenants-with-recent-events
-  - `countMine`: 某人某个来源在游标之后的事件数(团队记忆偏好笔记判断要不要重新总结)/count my events after cursor | keywords: count-my-events
-  - `usersWithEventsSince`: 某租户某时间以来有指定类型事件的成员(团队记忆挑要总结偏好的人)/users with recent events | keywords: users-with-recent-events
+  - `listAfter`: 某租户游标之后的指定类型事件(按 `_id` 升序，Amber 同步作品笔记用)/events after cursor | keywords: events-after-cursor
+  - `tenantsWithEventsSince`: 某时间以来有事件的租户(Amber 定时整理挑租户)/tenants with recent events | keywords: tenants-with-recent-events
+  - `countMine`: 某人某个来源在游标之后的事件数(Amber 偏好笔记判断要不要重新总结)/count my events after cursor | keywords: count-my-events
+  - `usersWithEventsSince`: 某租户某时间以来有指定类型事件的成员(Amber 挑要总结偏好的人)/users with recent events | keywords: users-with-recent-events
   - `typesOfSource`: 某一路来源包含的事件类型/types of source | keywords: types-of-source
   - `trackedSince`: 租户开始实时记录的时间(最早一条非历史事件)/tracking started at | keywords: tracking-started-at
   - `historyKeys` / `insertHistory`: 已补的历史键、补写历史记录(按键去重、按当时时间生成 `_id`)/history records | keywords: imported-history-keys, insert-history-records

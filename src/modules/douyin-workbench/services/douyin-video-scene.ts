@@ -2762,6 +2762,7 @@ export interface DouyinConcatScene {
   panels?: Array<Omit<DouyinScenePanel, 'key'> & { url?: string }>;
   background?: string;
   windowColor?: string;
+  reveal?: false;
   subtitleTone?: 'dark' | 'light';
   subtitleBottom?: number;
 }
@@ -2797,6 +2798,7 @@ export function toConcatScene(
     ...(panels ? { panels } : {}),
     ...(scene.background ? { background: scene.background } : {}),
     ...(scene.windowColor ? { windowColor: scene.windowColor } : {}),
+    ...(scene.reveal === false ? { reveal: false as const } : {}),
     ...(scene.subtitleTone ? { subtitleTone: scene.subtitleTone } : {}),
     ...(scene.subtitleBottom !== undefined
       ? { subtitleBottom: scene.subtitleBottom }

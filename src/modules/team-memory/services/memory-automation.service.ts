@@ -47,7 +47,7 @@ const MANUAL_BATCHES = 10;
 const HISTORY_PROGRESS_MS = 2000;
 
 /**
- * @description 团队记忆自动整理：leader 进程每 5 分钟给最近一天有行为事件、或已有分类的租户跑一轮——同步作品笔记、
+ * @description Amber 自动整理：leader 进程每 5 分钟给最近一天有行为事件、或已有分类的租户跑一轮——同步作品笔记、
  *   顺带重新总结到期的个人偏好笔记、（开着自动归类时）归类待归类作品、到期（每 7 天）维护分类并刷新分类笔记的表现数据。同一租户用租约保证同时只跑一轮；
  *   管理员可以「立即整理」（后台跑，界面轮询状态）。
  * @keyword-cn 自动整理调度, 立即整理
@@ -120,7 +120,7 @@ export class MemoryAutomationService implements OnModuleInit, OnModuleDestroy {
       for (const tenantId of tenants)
         await this.run(tenantId, { manual: false, now });
     } catch (error) {
-      this.logger.warn(`团队记忆定时整理失败：${(error as Error).message}`);
+      this.logger.warn(`Amber 定时整理失败：${(error as Error).message}`);
     } finally {
       this.ticking = false;
     }
@@ -188,7 +188,7 @@ export class MemoryAutomationService implements OnModuleInit, OnModuleDestroy {
       );
     } catch (error) {
       const message = (error as Error).message || String(error);
-      this.logger.warn(`团队记忆整理失败 ${tenantId}：${message}`);
+      this.logger.warn(`Amber 整理失败 ${tenantId}：${message}`);
       await this.mark(tenantId, {
         lastError: message.slice(0, 500),
         lastErrorAt: new Date(),
@@ -416,7 +416,7 @@ export class MemoryAutomationService implements OnModuleInit, OnModuleDestroy {
       );
     } catch (error) {
       const message = (error as Error).message || String(error);
-      this.logger.warn(`团队记忆历史整理失败 ${tenantId}：${message}`);
+      this.logger.warn(`Amber 历史整理失败 ${tenantId}：${message}`);
       await this.state
         .updateOne(
           { tenantId },

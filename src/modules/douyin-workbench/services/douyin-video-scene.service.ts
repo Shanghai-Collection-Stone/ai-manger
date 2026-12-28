@@ -14,6 +14,7 @@ import {
   listDirectorFrames,
   type DouyinDirectorFrame,
 } from './douyin-video-director.js';
+import { sceneAvailability } from './douyin-video-scene-availability.js';
 import {
   DOUYIN_SCENE_STYLE_SPECS,
   fallbackScenePlan,
@@ -28,11 +29,13 @@ import {
   sceneWindow,
 } from './douyin-video-scene.js';
 import {
+  activeSceneTemplate,
   findSceneTemplate,
   layoutTemplateLayers,
   loadSceneTemplates,
   templateColors,
   templateWindow,
+  type DouyinSceneTemplate,
 } from './douyin-video-scene-template.js';
 import { DouyinVideoStorageService } from './douyin-video-storage.service.js';
 import { DouyinVideoTemplateService } from './douyin-video-template.service.js';
@@ -41,42 +44,74 @@ import { DouyinWorkbenchRepositoryService } from './douyin-workbench-repository.
 type DouyinScope = { tenantId?: string; userId: string };
 
 /**
- * @description 宫格做不成（不到 3 段）时改成杂志：一行标题按 6 个字一行拆成两行。
+ * @description 宫格做不成（不到 3 段，或模板只排页面）时改成杂志：一行标题拆成两行，有标点就在标点处断开，没有就对半拆。
  * @keyword-cn 宫格改杂志, 标题拆行
  * @keyword-en grid-to-magazine, split-title
  * @param plan 宫格规划。
  * @returns 杂志规划。
  */
 function asMagazine(plan: DouyinScenePlan): DouyinScenePlan {
-  const chars = Array.from(plan.title.join(''));
+  const text = plan.title.join('');
+  const parts = text.split(/[，。！？；、,.!?;：:]+/).filter(Boolean);
+  const chars = Array.from(text);
+  const half = Math.ceil(chars.length / 2);
   return {
     layout: 'magazine',
     title:
-      chars.length > 6
-        ? [chars.slice(0, 6).join(''), chars.slice(6, 12).join('')]
-        : [chars.join('')],
+      parts.length === 2
+        ? parts
+        : chars.length > 6
+          ? [chars.slice(0, half).join(''), chars.slice(half).join('')]
+          : [text],
     caption: plan.caption,
     label: plan.label,
+    ...(plan.en ? { en: plan.en } : {}),
   };
 }
 
 /**
- * @description 一段实际用的版式：人物讲解段一律整段满屏（人物不进杂志框）；总共不到 3 段时宫格做不成，改成杂志。
+ * @description 一段实际用的版式：人物讲解段一律整段满屏（人物不进杂志框）；模板写明只排页面（`pageOnly`，如上下模板）时其余段都是杂志页；
+ *   总共不到 3 段时宫格做不成，改成杂志。
  * @keyword-cn 实际版式, 出镜满屏
  * @keyword-en effective-layout, presenter-full
  * @param layout 规划的版式。
  * @param kind 镜头用途。
  * @param count 总段数。
+ * @param template 用的预设模板。
  * @returns 实际版式。
  */
 export function effectiveSceneLayout(
   layout: DouyinSceneLayout,
   kind: DouyinDirectorFrame['kind'],
   count: number,
+  template?: Pick<DouyinSceneTemplate, 'pageOnly'>,
 ): DouyinSceneLayout {
   if (kind === 'presenter') return 'full';
+  if (template?.pageOnly) return 'magazine';
   if (layout === 'grid' && count < 3) return 'magazine';
   return layout;
+}
+
+/**
+ * @description 一段实际用的规划：版式见 `effectiveSceneLayout`；宫格改成杂志时一行标题拆成两行。排版与判断要不要重排都用它，两边不会对不上。
+ * @keyword-cn 实际规划, 宫格改杂志
+ * @keyword-en effective-scene-plan, grid-to-magazine
+ * @param planned 导演或兜底给的规划。
+ * @param kind 镜头用途。
+ * @param count 总段数。
+ * @param template 用的预设模板。
+ * @returns 实际规划。
+ */
+export function effectiveScenePlan(
+  planned: DouyinScenePlan,
+  kind: DouyinDirectorFrame['kind'],
+  count: number,
+  template?: Pick<DouyinSceneTemplate, 'pageOnly'>,
+): DouyinScenePlan {
+  const layout = effectiveSceneLayout(planned.layout, kind, count, template);
+  return planned.layout === 'grid' && layout === 'magazine'
+    ? asMagazine(planned)
+    : { ...planned, layout };
 }
 
 /**
@@ -97,7 +132,7 @@ export class DouyinVideoSceneService {
   ) {}
 
   /**
-   * @description 要不要（重新）排版：只看探店选题；没排过、有段没排或排的不是当前这张首帧、导演改过这段的版式或文案时要排。
+   * @description 要不要（重新）排版：只看探店选题；没排过、有段没排或排的不是当前这张首帧、导演改过这段的版式或文案、上次用的模板或风格停用了时要排。
    * @keyword-cn 是否需要排版, 场景过期
    * @keyword-en needs-scene-layout, stale-scenes
    * @param topic 子选题。
@@ -109,16 +144,23 @@ export class DouyinVideoSceneService {
     if (!frames.length) return false;
     const scenes = topic.videoScenes?.scenes;
     if (!scenes) return true;
+    const template = activeSceneTemplate(topic);
+    if (template?.id !== topic.videoScenes?.template) return true;
     return frames.some((frame) => {
       const scene = scenes[frame.key];
       if (!scene || scene.sourceKey !== frame.sourceKey) return true;
-      const planned = freshShotDirection(topic, frame.key)?.scene;
-      return Boolean(
-        planned &&
-        (effectiveSceneLayout(planned.layout, frame.kind, frames.length) !==
-          scene.layout ||
-          planned.title.join('|') !== scene.title.join('|') ||
-          planned.caption !== scene.caption),
+      const direction = freshShotDirection(topic, frame.key)?.scene;
+      if (!direction) return false;
+      const planned = effectiveScenePlan(
+        direction,
+        frame.kind,
+        frames.length,
+        template,
+      );
+      return (
+        planned.layout !== scene.layout ||
+        planned.title.join('|') !== scene.title.join('|') ||
+        planned.caption !== scene.caption
       );
     });
   }
@@ -147,7 +189,7 @@ export class DouyinVideoSceneService {
    * @param choice 新风格（内置）或预设模板 ID，给了模板时以模板为准。
    * @param scope 租户用户作用域。
    * @returns 最新选题。
-   * @throws {BadRequestException} 选题不存在、不是统一出片流程、模板不存在或两样都没给。
+   * @throws {BadRequestException} 选题不存在、不是统一出片流程、模板不存在、模板或风格已停用，或两样都没给。
    */
   async setStyle(
     topicId: number,
@@ -169,15 +211,22 @@ export class DouyinVideoSceneService {
         scope,
       );
     }
-    if (!choice.style) throw new BadRequestException('请选择版式风格或预设模板');
-    return await this.apply(topic, { style: choice.style, styleFrom: 'user' }, scope);
+    if (!choice.style)
+      throw new BadRequestException('请选择版式风格或预设模板');
+    if (!sceneAvailability().styles.includes(choice.style))
+      throw new BadRequestException('这种版式风格已停用，请从模板列表里选');
+    return await this.apply(
+      topic,
+      { style: choice.style, styleFrom: 'user' },
+      scope,
+    );
   }
 
   /**
-   * @description 可选的预设版式模板（`scene-templates/` 里的文件）：给工作台的风格下拉框用。
+   * @description 启用的预设版式模板（`scene-templates/` 里的文件，第一个是默认模板）：给工作台的风格下拉框用。
    * @keyword-cn 预设模板列表, 风格下拉
    * @keyword-en list-scene-templates, style-picker
-   * @returns 模板的 ID、名字、气质描述与适合题材。
+   * @returns 模板的 ID、名字、气质描述、适合题材与是不是每段都只排页面。
    */
   listTemplates(): Array<{
     id: string;
@@ -185,6 +234,7 @@ export class DouyinVideoSceneService {
     description: string;
     suits: string[];
     base: DouyinSceneStyle;
+    pageOnly: boolean;
   }> {
     return loadSceneTemplates().map((template) => ({
       id: template.id,
@@ -192,7 +242,18 @@ export class DouyinVideoSceneService {
       description: template.description,
       suits: template.suits,
       base: template.base,
+      pageOnly: template.pageOnly,
     }));
+  }
+
+  /**
+   * @description 启用的内置风格：全部停用时为空，工作台的下拉框不再列内置风格。
+   * @keyword-cn 启用的内置风格, 风格下拉
+   * @keyword-en list-scene-styles, style-picker
+   * @returns 风格。
+   */
+  listStyles(): DouyinSceneStyle[] {
+    return [...sceneAvailability().styles];
   }
 
   /**
@@ -219,7 +280,8 @@ export class DouyinVideoSceneService {
    * @keyword-en apply-scenes, build-video-scenes
    * @param topic 子选题。
    * @param options 导演写的店名、风格（缺省沿用上次的，再缺省白底粗黑）、用户选的预设模板与风格来源；用户手动换过风格或模板后，导演给的风格不再覆盖。
-   *   预设模板按「用户手动选的 > 用户锁定的上次结果 > 上次用的 > 写脚本时 AI 挑的」取，取到且文件还在时按模板排（`layoutTemplateLayers`），导演给的风格不用；用户手动换成内置风格后不再用模板。
+   *   预设模板按「用户手动选的 > 用户锁定的上次结果 > 上次用的 > 写脚本时 AI 挑的」取，取到且还启用时按模板排（`layoutTemplateLayers`），导演给的风格不用；用户手动换成内置风格后不再用模板。
+   *   内置风格全停用时，没选过模板的、上次用的模板或风格停用了的，都按默认模板排（见 `activeSceneTemplate`）。
    * @param scope 租户用户作用域。
    * @returns 最新选题。
    */
@@ -260,23 +322,23 @@ export class DouyinVideoSceneService {
     const previous = topic.videoScenes;
     const userLocked =
       previous?.styleSource === 'user' && options.styleFrom !== 'user';
-    const template = findSceneTemplate(
+    const template =
       options.styleFrom === 'user'
-        ? options.template
-        : userLocked
-          ? previous?.template
-          : (previous?.template ?? topic.storeVisit?.sceneTemplate),
-    );
+        ? findSceneTemplate(options.template)
+        : activeSceneTemplate(topic);
     const wanted =
       (userLocked ? previous?.style : options.style) ?? previous?.style;
-    // 用模板时记模板最接近的内置风格；认不出的风格（旧数据或传错，或模板文件被删了又没有风格）按白底粗黑排
+    // 用模板时记模板最接近的内置风格；认不出或停用的风格（旧数据或传错，或模板文件被删了又没有风格）按启用的第一套（白底粗黑）排
+    const styles = sceneAvailability().styles;
     const style = template
       ? template.base
-      : wanted && DOUYIN_SCENE_STYLE_SPECS[wanted]
+      : wanted && styles.includes(wanted)
         ? wanted
-        : 'white';
+        : (styles[0] ?? 'white');
+    // 用户上次选的已经停用、换成了默认模板时，不再算用户选的
     const styleSource =
-      options.styleFrom === 'user' || userLocked
+      options.styleFrom === 'user' ||
+      (userLocked && template?.id === previous?.template)
         ? ('user' as const)
         : undefined;
     const accent = await sceneAccent(
@@ -312,10 +374,7 @@ export class DouyinVideoSceneService {
     for (const [index, frame] of frames.entries()) {
       const no = index + 1;
       const planned = planOf(index);
-      let plan: DouyinScenePlan = {
-        ...planned,
-        layout: effectiveSceneLayout(planned.layout, frame.kind, count),
-      };
+      let plan = effectiveScenePlan(planned, frame.kind, count, template);
       let partnerKeys: string[] = [];
       if (plan.layout === 'grid') {
         const partners = pickGridPartners(plan.partners, no, count);
@@ -419,6 +478,9 @@ export class DouyinVideoSceneService {
         ...(panels ? { panels } : {}),
         background: colors.background,
         windowColor: colors.windowColor,
+        ...(window && template && !template.window.reveal
+          ? { reveal: false as const }
+          : {}),
         subtitleTone: template
           ? template.tone
           : plan.layout === 'grid' && style === 'film'

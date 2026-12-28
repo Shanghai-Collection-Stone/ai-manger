@@ -330,7 +330,7 @@ export class DriveTagService {
     });
     if (!tag)
       throw new NotFoundException(
-        `DRIVE_TAG_NOT_FOUND：标签「${input.name}」不存在，用 memory_tags 查看已有标签`,
+        `DRIVE_TAG_NOT_FOUND：标签「${input.name}」不存在，用 amber_tags 查看已有标签`,
       );
     if (!actor.isAdmin && tag.createdBy !== actor.userId)
       throw new ForbiddenException(
@@ -390,7 +390,7 @@ export class DriveTagService {
     });
     if (!tag)
       throw new NotFoundException(
-        `DRIVE_TAG_NOT_FOUND：标签「${name}」不存在，用 memory_tags 查看已有标签`,
+        `DRIVE_TAG_NOT_FOUND：标签「${name}」不存在，用 amber_tags 查看已有标签`,
       );
     return tag;
   }

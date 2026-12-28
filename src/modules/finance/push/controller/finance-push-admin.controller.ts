@@ -16,13 +16,27 @@ import {
 import type { Request, Response } from 'express';
 import { AdminAuthGuard } from '../../../admin/guards/admin-auth.guard.js';
 import type { AdminRequest } from '../../../admin/types/admin-request.types.js';
+import { FinanceActivationService } from '../services/finance-activation.service.js';
 import { FinanceExternalService } from '../services/finance-external.service.js';
 import { FinancePushConfigService } from '../services/finance-push-config.service.js';
 import { FinancePushRunnerService } from '../services/finance-push-runner.service.js';
+import { FinanceServiceTokenService } from '../services/finance-service-token.service.js';
 import {
+  IssueFinanceServiceTokenDto,
   RunFinancePushDto,
   UpsertFinancePushConfigDto,
 } from './finance-push.dto.js';
+import type { FinancePushConfigEntity } from '../entities/finance-push-config.entity.js';
+
+/**
+ * @description 给前端看的推送配置:推送 Key 由授权开通自动写入,不回传明文,只告诉有没有
+ * @keyword-en public push config without api key
+ */
+function toPublicConfig(config: FinancePushConfigEntity | null) {
+  if (!config) return null;
+  const { apiKey, ...rest } = config;
+  return { ...rest, apiKeyReady: !!apiKey };
+}
 
 /**
  * @description 财务推送后台控制器(挂载 `/admin/finance/push`)
@@ -42,7 +56,72 @@ export class FinancePushAdminController {
     private readonly configService: FinancePushConfigService,
     private readonly runnerService: FinancePushRunnerService,
     private readonly externalService: FinanceExternalService,
+    private readonly activationService: FinanceActivationService,
+    private readonly serviceTokens: FinanceServiceTokenService,
   ) {}
+
+  /**
+   * @description AI 财务官开通状态(本租户是否已绑定财务租户,任何成员可查)
+   * @keyword-cn AI财务官开通状态
+   * @keyword-en finance activation status endpoint
+   */
+  @UseGuards(AdminAuthGuard)
+  @Get('activation')
+  async getActivation(@Req() req: Request) {
+    const activation = await this.activationService.status(
+      this.requireUser(req),
+      this.requireToken(req),
+    );
+    return { activation };
+  }
+
+  /**
+   * @description 授权开通 AI 财务官:回调财务系统建立租户绑定,新签的推送 Key 写回推送配置(仅租户管理员)
+   * @keyword-cn 授权开通AI财务官, 回调建绑定
+   * @keyword-en finance activation endpoint, callback binding
+   */
+  @UseGuards(AdminAuthGuard)
+  @Post('activation')
+  async activate(@Req() req: Request) {
+    const result = await this.activationService.activate(
+      this.requireUser(req),
+      this.requireToken(req),
+    );
+    const config = await this.configService.get(
+      this.configService.resolveScopeId(this.requireUser(req)),
+    );
+    return { result, config: toPublicConfig(config) };
+  }
+
+  /**
+   * @description 解除 AI 财务官授权(仅租户管理员;推送配置不动)
+   * @keyword-cn 解除AI财务官授权
+   * @keyword-en finance activation revoke endpoint
+   */
+  @UseGuards(AdminAuthGuard)
+  @Post('activation/revoke')
+  async revokeActivation(@Req() req: Request) {
+    const result = await this.activationService.revoke(
+      this.requireUser(req),
+      this.requireToken(req),
+    );
+    return { result };
+  }
+
+  /**
+   * @description 下发财务系统服务令牌:财务系统在授权开通回调里(或租户管理员登录财务系统时)用管理员令牌来领,
+   *   之后点「同步」时带它通知本系统推数据,不用再手填 webhook 地址和共享密钥(仅租户管理员)
+   * @keyword-cn 下发服务令牌, 财务系统令牌
+   * @keyword-en issue finance service token
+   */
+  @UseGuards(AdminAuthGuard)
+  @Post('service-token')
+  async issueServiceToken(
+    @Req() req: Request,
+    @Body() body: IssueFinanceServiceTokenDto,
+  ) {
+    return this.serviceTokens.issue(this.requireUser(req), body.financeTenantId);
+  }
 
   /**
    * @description 取当前作用域的推送配置(每作用域一份)
@@ -54,7 +133,7 @@ export class FinancePushAdminController {
     const user = this.requireUser(req);
     const scopeId = this.configService.resolveScopeId(user);
     const config = await this.configService.get(scopeId);
-    return { config };
+    return { config: toPublicConfig(config) };
   }
 
   /**
@@ -68,7 +147,7 @@ export class FinancePushAdminController {
     @Body() body: UpsertFinancePushConfigDto,
   ) {
     const config = await this.configService.upsert(this.requireUser(req), body);
-    return { config };
+    return { config: toPublicConfig(config) };
   }
 
   /**
@@ -185,5 +264,15 @@ export class FinancePushAdminController {
     const user = (req as AdminRequest).adminUser;
     if (!user) throw new UnauthorizedException('UNAUTHORIZED');
     return user;
+  }
+
+  /**
+   * @description 取当前登录令牌(授权开通时转交财务系统,由它回查 /admin/auth/me 核实身份)
+   * @keyword-en require admin token
+   */
+  private requireToken(req: Request) {
+    const token = (req as AdminRequest).adminToken;
+    if (!token) throw new UnauthorizedException('UNAUTHORIZED');
+    return token;
   }
 }

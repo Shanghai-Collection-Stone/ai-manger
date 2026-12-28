@@ -39,7 +39,10 @@ import type {
   MaterialStyleGroupId,
   MaterialStylePreset,
 } from '../material-styles/material-style.presets.js';
-import type { GalleryPublicImage } from '../entities/gallery-image.entity.js';
+import type {
+  GalleryImageCreateInput,
+  GalleryPublicImage,
+} from '../entities/gallery-image.entity.js';
 import type { GalleryGroupEntity } from '../entities/gallery-group.entity.js';
 import {
   BatchUpdateGalleryImageMetaDto,
@@ -696,7 +699,7 @@ export class GalleryController {
     const dims = await extractUploadFileDimensions(files, clientDims);
     const thumbs = await createUploadThumbnails(files);
 
-    const inputs = files.map((f, idx) => {
+    const inputs = files.map<GalleryImageCreateInput>((f, idx) => {
       const key = String(f.filename || '');
       const dim = dims.get(key);
       const kind = detectedKinds[idx];
@@ -723,6 +726,10 @@ export class GalleryController {
         userId,
         tenantId,
         groupId: finalGroupId,
+        source:
+          markAsGenerated || tags.includes('画布成品') || tags.includes('灵感画布')
+            ? 'generated'
+            : 'upload',
         originalName: String(f.originalname || ''),
         fileName: key,
         absPath: String(f.path || ''),
@@ -934,6 +941,7 @@ export class GalleryController {
    * @param {Request} [req] - 当前 HTTP 请求。
    * @param {'asc'|'desc'} [sortOrder] - 查询参数：创建时间排序方向，默认 desc。
    * @param {string} [keyword] - 查询参数：按原文件名、文件名、描述与备注不区分大小写包含匹配，最长 64 字。
+   * @param {string} [view] - 图库导航范围：library（全部图片）或 uploads（用户上传）。
    * @returns {Promise<{ images: Array<GalleryPublicImage> }>} 图片列表。
    * @keyword-cn 图库多条件排序, 多标签筛选, 关键词搜索
    * @keyword-en gallery-multi-sort, multi-tag-filter, keyword-search
@@ -956,6 +964,7 @@ export class GalleryController {
     @Query('favoriteOnly') favoriteOnly?: string,
     @Query('offset') offset?: string,
     @Query('keyword') keyword?: string,
+    @Query('view') view?: string,
   ): Promise<{ images: Array<GalleryPublicImage> }> {
     // 优先从请求token解析tenantId，其次使用query参数
     const authScope = await this.requireUserScope(req);
@@ -1012,30 +1021,36 @@ export class GalleryController {
         favoriteOnly: favoriteOnly === '1',
         offset: resolvedOffset,
         keyword,
+        view: view === 'library' || view === 'uploads' ? view : undefined,
       },
     );
     return { images: rows.map((row) => this.gallery.toPublicImage(row)) };
   }
 
   /**
-   * @description 精确统计当前图库可见范围内的图片（含素材图）、其中的素材图、收藏、分组和标签数量。
+   * @description 精确统计图库图片、收藏、分组与标签；图片库模式按导航口径排除抖音首尾帧，另返回上传数。
    * @keyword-cn 图库精确统计, 租户可见范围
    * @keyword-en gallery-exact-stats, tenant-visibility
    */
   @Get('stats')
   @RequirePermission('read', 'Gallery')
-  async stats(@Req() req: Request): Promise<{
+  async stats(@Req() req: Request, @Query('view') view?: string): Promise<{
     images: number;
     materials: number;
     favorites: number;
     groups: number;
     tags: number;
+    uploads?: number;
   }> {
     const authScope = await this.resolveAuthScope(req);
     const userId = authScope.userId || 'default';
     await this.groups.ensureDefaultDynamicGroups(userId, authScope.tenantId);
     const [imageStats, groups] = await Promise.all([
-      this.gallery.getAccessibleStats(userId, authScope.tenantId),
+      this.gallery.getAccessibleStats(
+        userId,
+        authScope.tenantId,
+        view === 'library',
+      ),
       this.groups.countAccessibleGroups(userId, authScope.tenantId),
     ]);
     return { ...imageStats, groups };

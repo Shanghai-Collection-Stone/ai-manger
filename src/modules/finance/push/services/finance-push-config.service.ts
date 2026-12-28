@@ -10,6 +10,18 @@ import type {
 const PLATFORM_SCOPE_ID = '__platform__';
 
 /**
+ * @description 服务端统一配置的财务系统根地址(不含 /api/v1);没配返回空串
+ * @keyword-en finance system base url from env
+ */
+export function financeSystemBaseFromEnv(): string {
+  return String(process.env.FINANCE_SYSTEM_BASE_URL ?? '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/i, '')
+    .replace(/\/+$/, '');
+}
+
+/**
  * @description 财务推送配置 CRUD(每作用域唯一一份;统一推送 /events/upsert)
  * @keyword-en finance push config service, scoped single, base url, api key
  */
@@ -75,11 +87,14 @@ export class FinancePushConfigService {
   }
 
   /**
-   * @description 取作用域 push config(运行时使用)
-   * @keyword-en get push config by scope
+   * @description 取作用域 push config(运行时使用)。服务端配了 FINANCE_SYSTEM_BASE_URL 时,
+   *   baseUrl 一律按它算(`<根地址>/api/v1`),库里存的旧地址只在没配时兜底
+   * @keyword-en get push config by scope, env base url override
    */
   async get(scopeId: string): Promise<FinancePushConfigEntity | null> {
-    return this.collection.findOne({ tenantId: scopeId });
+    const config = await this.collection.findOne({ tenantId: scopeId });
+    const envBase = financeSystemBaseFromEnv();
+    return config && envBase ? { ...config, baseUrl: `${envBase}/api/v1` } : config;
   }
 
   /**

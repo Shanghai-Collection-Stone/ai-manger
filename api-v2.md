@@ -304,42 +304,44 @@ curl https://your-server/api/v2/netdisk/files/<id>/download \
 # 存在 OSS 上的文件(MCP 上传)返回 302,跳到 5 分钟有效的签名下载链接,curl 需加 -L
 ```
 
-### 团队记忆规则(租户级节点，原团队网盘)
+### Amber 规则(租户级节点，原团队网盘)
 
 - 根下有系统目录 `/成员`,每位成员一个个人目录 `/成员/<显示名>`,首次访问网盘时自动创建。
 - 在**别人的个人目录**里新建、上传、改名、删除 → `403 DRIVE_READ_ONLY：…`;在 `/成员` 下直接新建 → `403 DRIVE_MEMBERS_FOLDER_RESERVED：…`;改名或删除 `/成员` 与个人目录本身 → `403 DRIVE_SYSTEM_FOLDER：…`。租户管理员不受个人目录限制。
-- 个人目录以外是团队区域,全员可写(网页端与 MCP 一样);个人目录里的目录或笔记可由主人或管理员设为团队(`PATCH /api/v2/drive/access`),之后全员可写。
+- 个人目录以外是团队区域,全员可写(网页端与 MCP 一样);个人目录里的目录或笔记可由主人或管理员设为团队(`PATCH /api/v2/amber/access`),之后全员可写。
 - `.md` 是记忆笔记:正文存在库里,支持 `[[双链]]`、`![[嵌入]]`、YAML 属性、`#标签` 与版本,规则见 `src/modules/netdisk/module.md`「记忆笔记」。
 - 新建文件夹或上传时与同目录已有名字重复 → 自动改名为 `名字 (1).扩展名`;重命名为已有名字 → `409 NAME_CONFLICT`。
 - 名称不能包含 `/`、`\` 或控制字符,不能是 `.`/`..` → `400 DRIVE_INVALID_NAME：…`。
-- MCP 读写同一棵树,接口见 `src/modules/tenant-mcp/module.md` 的 `memory_*` 工具(原 `drive_*` 已下线)。MCP 的身份是生成密钥的人:成员在「接入 AI」里给自己生成,管理员在后台「MCP 接入」建的密钥用管理员本人身份。
+- MCP 读写同一棵树,接口见 `src/modules/tenant-mcp/module.md` 的 `amber_*` 工具(原 `drive_*` 已下线)。MCP 的身份是生成密钥的人:成员在「接入 AI」里给自己生成,管理员在后台「MCP 接入」建的密钥用管理员本人身份。
 
-### 团队记忆界面接口 `/api/v2/drive`
+### Amber 界面接口 `/api/v2/amber`
 
-给网页后台「团队记忆」Tab、独立页 `/pages/drive.html` 与桌面端「团队记忆」板块用,按路径寻址,规则同上。完整列表见 `src/modules/netdisk/module.md` 的 `controller/drive.controller.ts`。
+给网页后台「Amber」Tab、独立页 `/pages/amber.html` 与桌面端「Amber」板块用,按路径寻址,规则同上。完整列表见 `src/modules/netdisk/module.md` 的 `controller/drive.controller.ts`。
 
 | 方法 | 路径 | 说明 |
 | ---- | ---- | ---- |
-| GET | `/api/v2/drive/overview` | 我是谁、我的目录、成员目录、容量 |
-| GET | `/api/v2/drive/list?path=/成员/张三&depth=1` | 列目录(含 `writable`) |
-| GET | `/api/v2/drive/search?keyword=…&tags=方案,客户A&match=all&types=…` | 全文搜索(带命中片段),可按标签、笔记类型筛 |
-| GET/POST/PATCH | `/api/v2/drive/tags` | 标签列表(含文件数)/新建/修改 |
-| POST | `/api/v2/drive/tags/merge`、`/tags/delete` | 合并(管理员)、删除未使用的标签 |
-| GET | `/api/v2/drive/read?path=…`、`/link?path=…&inline=1` | 读笔记(版本、属性、出链、反链)或文本、预览/下载签名链接 |
-| POST | `/api/v2/drive/note`、`/note/edit`、`/note/append`、`/note/restore` | 整篇写(`baseVersion` 防覆盖)、查找替换、追加到标题下、恢复版本 |
-| GET | `/api/v2/drive/note/history`、`/note/version`、`/note/context`、`/note/deleted` | 历史版本、某版正文、相关笔记、最近删除 |
-| GET | `/api/v2/drive/suggest?query=…`、`/unresolved` | `[[` 补全候选、被链接但还没建的笔记 |
-| PATCH | `/api/v2/drive/access` | 设为团队 / 改回个人 |
-| POST | `/api/v2/drive/text`、`/import-url`、`/uploads`、`/uploads/:id/commit` | 写文本、链接导入、发起与登记上传 |
-| POST | `/api/v2/drive/mkdir`、`/move`、`/remove` | 建目录、移动改名、删除 |
-| PATCH | `/api/v2/drive/meta` | 批量改标签与摘要 |
-| GET/PATCH | `/api/v2/drive/admin/stats`、`/admin/quota` | 管理统计、设置容量(管理员) |
-| GET/POST | `/api/v2/drive/ai-links` | 「接入 AI」:我的个人 MCP 链接(含密钥)/生成一条 `{name, access: read\|write}` |
-| POST | `/api/v2/drive/ai-links/:id/rotate`、`/:id/delete` | 重置(旧链接立即失效)、删除自己的链接 |
-| GET | `/api/v2/drive/ai-links/admin` | 全租户成员的链接(不含密钥,管理员) |
-| PATCH/POST | `/api/v2/drive/ai-links/admin/settings`、`/admin/:id`、`/admin/:id/delete` | 总开关、停用/恢复、删除某条(管理员) |
+| GET | `/api/v2/amber/overview` | 我是谁、我的目录、成员目录、容量 |
+| GET | `/api/v2/amber/list?path=/成员/张三&depth=1` | 列目录(含 `writable`) |
+| GET | `/api/v2/amber/search?keyword=…&tags=方案,客户A&match=all&types=…` | 全文搜索(带命中片段),可按标签、笔记类型筛 |
+| GET/POST/PATCH | `/api/v2/amber/tags` | 标签列表(含文件数)/新建/修改 |
+| POST | `/api/v2/amber/tags/merge`、`/tags/delete` | 合并(管理员)、删除未使用的标签 |
+| GET | `/api/v2/amber/read?path=…`、`/link?path=…&inline=1` | 读笔记(版本、属性、出链、反链)或文本、预览/下载签名链接 |
+| POST | `/api/v2/amber/note`、`/note/edit`、`/note/append`、`/note/restore` | 整篇写(`baseVersion` 防覆盖)、查找替换、追加到标题下、恢复版本 |
+| GET | `/api/v2/amber/note/history`、`/note/version`、`/note/context`、`/note/deleted` | 历史版本、某版正文、相关笔记、最近删除 |
+| GET | `/api/v2/amber/insights/workspaces`、`/insights?workspace=…`、`/insights/:id` | 母选题推理分析:可分析的母选题、历史、进度与推理图 |
+| POST | `/api/v2/amber/insights`、`/insights/:id/save`、`/insights/:id/adopt` | 开始分析(后台跑,消耗 Credit)、存成笔记、记下采纳的子选题 |
+| GET | `/api/v2/amber/suggest?query=…`、`/unresolved` | `[[` 补全候选、被链接但还没建的笔记 |
+| PATCH | `/api/v2/amber/access` | 设为团队 / 改回个人 |
+| POST | `/api/v2/amber/text`、`/import-url`、`/uploads`、`/uploads/:id/commit` | 写文本、链接导入、发起与登记上传 |
+| POST | `/api/v2/amber/mkdir`、`/move`、`/remove` | 建目录、移动改名、删除 |
+| PATCH | `/api/v2/amber/meta` | 批量改标签与摘要 |
+| GET/PATCH | `/api/v2/amber/admin/stats`、`/admin/quota` | 管理统计、设置容量(管理员) |
+| GET/POST | `/api/v2/amber/ai-links` | 「接入 AI」:我的个人 MCP 链接(含密钥)/生成一条 `{name, access: read\|write}` |
+| POST | `/api/v2/amber/ai-links/:id/rotate`、`/:id/delete` | 重置(旧链接立即失效)、删除自己的链接 |
+| GET | `/api/v2/amber/ai-links/admin` | 全租户成员的链接(不含密钥,管理员) |
+| PATCH/POST | `/api/v2/amber/ai-links/admin/settings`、`/admin/:id`、`/admin/:id/delete` | 总开关、停用/恢复、删除某条(管理员) |
 
-「接入 AI」是谁生成用谁的:成员生成的链接只开放团队记忆工具,bot 以成员本人身份读写(团队区域与自己的个人目录可写);管理员看不到成员的密钥。实现在 `src/modules/tenant-mcp`(`controller/drive-ai-links.controller.ts`),错误报 `MCP_XXX：中文说明`。
+「接入 AI」是谁生成用谁的:成员生成的链接只开放 Amber 工具,bot 以成员本人身份读写(团队区域与自己的个人目录可写);管理员看不到成员的密钥。实现在 `src/modules/tenant-mcp`(`controller/drive-ai-links.controller.ts`),错误报 `MCP_XXX：中文说明`。
 
 ### 配额规则
 

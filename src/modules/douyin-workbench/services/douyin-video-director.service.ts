@@ -27,6 +27,7 @@ import {
   directionFingerprint,
   directorNarrative,
   DOUYIN_DIRECTOR_SYSTEM,
+  DOUYIN_PAGE_DIRECTOR_SYSTEM,
   DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM,
   forceLandscapeTemplates,
   listDirectorFrames,
@@ -309,7 +310,7 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
       // 从脚本开始的脚本不称门店，按分镜的说法规划；但画面同样只能往图里收（见 buildDirectorBrief 的 inFrame）
       const fromStore =
         storeVisit && storeVisitStart(topic.storeVisit) === 'store';
-      // 已定的预设版式模板（写脚本时 AI 挑的或用户选的）：告诉导演按它的气质写标题，不再选风格
+      // 已定的预设版式模板（写脚本时 AI 挑的、用户选的或默认的）：告诉导演按它的气质写标题，不再选风格
       const template = storeVisit ? activeSceneTemplate(topic) : undefined;
       const content: VisionContent = [
         {
@@ -349,10 +350,12 @@ export class DouyinVideoDirectorService implements OnModuleDestroy {
           { type: 'image_url', image_url: { url } },
         );
       });
-      // 探店：按杂志 / 满屏 / 宫格版式规划（本地排版，不出 AI 素材）；分镜沿用模板与素材包
-      const system = storeVisit
-        ? DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM
-        : DOUYIN_DIRECTOR_SYSTEM;
+      // 探店：上下模板只写标题卖点，其余模板与风格按杂志 / 满屏 / 宫格版式规划（都在本地排版，不出 AI 素材）；分镜沿用模板与素材包
+      const system = !storeVisit
+        ? DOUYIN_DIRECTOR_SYSTEM
+        : template?.pageOnly
+          ? DOUYIN_PAGE_DIRECTOR_SYSTEM
+          : DOUYIN_STORE_VISIT_DIRECTOR_SYSTEM;
       // 回复解析不出 JSON（被截断或夹了别的内容）时再问一次；还不行就记日志，按兜底规划继续，不让出片卡住
       let reply = await this.ask(
         scope,

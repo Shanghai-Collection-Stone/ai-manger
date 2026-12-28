@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { formatBytes } from './driveApi.js';
 
 /**
- * @description 团队记忆界面的通用小部件：文件类别图标与名称、路径拼接、按钮样式、弹窗外框、标签选择器，
+ * @description Amber 界面的通用小部件：文件类别图标与名称、路径拼接、按钮样式、弹窗外框、标签选择器，
  *   以及上传附件、改标签与说明、单行输入、链接导入、删除确认等弹窗。
- *   网页后台、独立页与桌面端「团队记忆」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
- * @keyword-cn 团队记忆通用部件, 共用组件
+ *   网页后台、独立页与桌面端「Amber」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
+ * @keyword-cn Amber 通用部件, 共用组件
  * @keyword-en memory-ui-kit, shared-component
  */
 
@@ -84,10 +84,10 @@ export function Modal({ title, onClose, children, wide = false }) {
  */
 export const btn = {
   primary:
-    'rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-40',
+    'rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-40',
   ghost:
     'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40',
-  link: 'text-xs text-violet-600 hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline',
+  link: 'text-xs text-amber-700 hover:underline disabled:cursor-not-allowed disabled:text-slate-300 disabled:no-underline',
   danger: 'text-xs text-rose-600 hover:underline disabled:cursor-not-allowed disabled:text-slate-300',
 };
 
@@ -198,13 +198,13 @@ export function TagPicker({ api, allTags, value, onChange, onTagsChanged }) {
             </button>
           </div>
           {similar.length ? (
-            <div className="text-xs text-amber-700">
+            <div className="text-xs text-orange-700">
               已有相近标签，建议直接用：
               {similar.map((tag) => (
                 <button
                   type="button"
                   key={tag.name}
-                  className="ml-2 rounded-full border border-amber-300 bg-white px-2 py-0.5"
+                  className="ml-2 rounded-full border border-orange-300 bg-white px-2 py-0.5"
                   onClick={() => {
                     onChange([...new Set([...value, tag.name])]);
                     setCreating(false);
@@ -267,7 +267,7 @@ export function UploadDialog({ api, folder, initialFiles, allTags, onTagsChanged
   }
 
   return (
-    <Modal title={`上传附件到 ${folder}`} onClose={busy ? () => {} : onClose}>
+    <Modal title={`上传文件到 ${folder}`} onClose={busy ? () => {} : onClose}>
       <div className="space-y-4 text-sm">
         <div
           className="cursor-pointer rounded-lg border-2 border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 hover:border-slate-400"
@@ -278,7 +278,7 @@ export function UploadDialog({ api, folder, initialFiles, allTags, onTagsChanged
             setFiles((prev) => [...prev, ...Array.from(event.dataTransfer.files || [])]);
           }}
         >
-          点击选择或拖入文件（图片、视频、PDF、markdown 等，单个最大 1GB）。传完在笔记里写 ![[文件名]] 就能嵌入
+          点击选择或拖入文件，单个最大 1GB。PDF、Word、PPT、Excel（docx / pptx / xlsx）会自动提取文字，能搜到、AI 也能读；在笔记里写 ![[文件名]] 可以嵌入
           <input
             ref={inputRef}
             type="file"

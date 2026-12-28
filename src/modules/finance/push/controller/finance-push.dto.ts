@@ -42,3 +42,13 @@ export class RunFinancePushDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'endDate 必须是 YYYY-MM-DD' })
   endDate?: string;
 }
+
+/**
+ * @description 领财务系统服务令牌请求体(财务系统用租户管理员令牌调用)
+ * @keyword-en issue finance service token dto
+ */
+export class IssueFinanceServiceTokenDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/, { message: 'financeTenantId 格式不对' })
+  financeTenantId!: string;
+}

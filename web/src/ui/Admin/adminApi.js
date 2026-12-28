@@ -1391,6 +1391,33 @@ export const adminApi = {
   },
 
   /**
+   * @description AI 财务官开通状态(本租户是否已绑定财务租户)
+   * @keyword-cn AI财务官开通状态
+   * @keyword-en get finance activation status
+   */
+  async getFinanceActivation() {
+    return request('/finance/push/activation');
+  },
+
+  /**
+   * @description 授权开通 AI 财务官(回调财务系统建绑定,新签的推送 Key 自动写进推送配置)
+   * @keyword-cn 授权开通AI财务官
+   * @keyword-en activate finance
+   */
+  async activateFinance() {
+    return request('/finance/push/activation', { method: 'POST' });
+  },
+
+  /**
+   * @description 解除 AI 财务官授权(推送配置不动)
+   * @keyword-cn 解除AI财务官授权
+   * @keyword-en revoke finance activation
+   */
+  async revokeFinanceActivation() {
+    return request('/finance/push/activation/revoke', { method: 'POST' });
+  },
+
+  /**
    * @description 测试推送 key 有效性(GET /api/v1/me)
    * @keyword-en test finance push connectivity
    */

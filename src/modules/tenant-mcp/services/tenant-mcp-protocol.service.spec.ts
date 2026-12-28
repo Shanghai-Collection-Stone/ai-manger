@@ -137,7 +137,7 @@ describe('MCP Streamable HTTP 协议', () => {
       .expect(405);
   });
 
-  it('全部授权时发现 67 个工具（含 29 个抖音工作台工具、22 个团队记忆工具），每个都有名称、用途说明和 JSON Schema 参数结构', async () => {
+  it('全部授权时发现 73 个工具，每个都有名称、用途说明和 JSON Schema 参数结构', async () => {
     permissions = Object.keys(TENANT_MCP_TOOLS);
     await client.connect(
       new StreamableHTTPClientTransport(new URL(url), {
@@ -147,7 +147,7 @@ describe('MCP Streamable HTTP 协议', () => {
     expect(client.getServerCapabilities()).toEqual({ tools: {} });
     expect(client.getInstructions()).toContain('tools/list');
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(67);
+    expect(tools).toHaveLength(73);
     expect(tools.map((tool) => tool.name)).toEqual(
       Object.keys(TENANT_MCP_TOOLS),
     );
@@ -167,6 +167,12 @@ describe('MCP Streamable HTTP 协议', () => {
     expect(qr?.inputSchema.required).toEqual(['libraryId']);
     const list = tools.find((tool) => tool.name === 'library_list');
     expect(list?.inputSchema.required || []).toEqual([]);
+    const imageTags = tools.find((tool) => tool.name === 'image_update_tags');
+    expect(imageTags?.inputSchema.required).toEqual(['imageId']);
+    expect(imageTags?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
     expect(client.getInstructions()).toContain('douyin_topic_get');
     const detail = tools.find((tool) => tool.name === 'douyin_topic_get');
     expect(detail?.annotations).toMatchObject({
@@ -265,8 +271,8 @@ describe('MCP Streamable HTTP 协议', () => {
       .expect(401);
   });
 
-  it('团队记忆读图片：文本结果之外附 MCP 图片内容，结构化结果里不带 base64', async () => {
-    permissions = ['memory_read'];
+  it('Amber 读图片：文本结果之外附 MCP 图片内容，结构化结果里不带 base64', async () => {
+    permissions = ['amber_read'];
     execute.mockResolvedValueOnce(
       new McpRichToolResult({ file: { path: '/成员/张三/a.png' } }, [
         { data: 'aGVsbG8=', mimeType: 'image/jpeg' },
@@ -278,7 +284,7 @@ describe('MCP Streamable HTTP 协议', () => {
       }),
     );
     const result = await client.callTool({
-      name: 'memory_read',
+      name: 'amber_read',
       arguments: { path: '/成员/张三/a.png' },
     });
     expect(result.content).toEqual([
@@ -291,6 +297,6 @@ describe('MCP Streamable HTTP 协议', () => {
     expect(result.structuredContent).toEqual({
       file: { path: '/成员/张三/a.png' },
     });
-    expect(client.getInstructions()).toContain('memory_search');
+    expect(client.getInstructions()).toContain('amber_search');
   });
 });

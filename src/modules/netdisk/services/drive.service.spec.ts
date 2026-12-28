@@ -266,7 +266,7 @@ describe('团队网盘 DriveService', () => {
     await write(f.zhang, '/成员/张三/周报.md', '第一版');
     await expect(
       write(f.zhang, '/成员/张三/周报.md', '第二版'),
-    ).rejects.toThrow(/NOTE_EXISTS.*版本 1.*memory_edit/);
+    ).rejects.toThrow(/NOTE_EXISTS.*版本 1.*amber_edit/);
     const renamed = await write(f.zhang, '/成员/张三/周报.md', '另一份', {
       conflict: 'rename',
     });
@@ -407,7 +407,7 @@ describe('团队网盘 DriveService', () => {
     ).rejects.toThrow(/DRIVE_IS_FILE/);
     await expect(
       f.drive.read(f.zhang, { path: '/成员/张三/没有.md' }),
-    ).rejects.toThrow(/DRIVE_NOT_FOUND.*memory_list/);
+    ).rejects.toThrow(/DRIVE_NOT_FOUND.*amber_list/);
   });
 
   it('读取：文本分段、图片缩略图、其他类型给签名下载链接', async () => {
@@ -456,7 +456,7 @@ describe('团队网盘 DriveService', () => {
     expect(pdf).toMatchObject({
       file: { kind: 'pdf' },
       downloadUrl: expect.stringMatching(
-        /^https:\/\/drive\.test\/api\/drive\/transfer\/download\//,
+        /^https:\/\/drive\.test\/api\/amber\/transfer\/download\//,
       ),
     });
     const token = String((pdf as { downloadUrl: string }).downloadUrl)
@@ -532,7 +532,7 @@ describe('团队网盘 DriveService', () => {
       deletedFiles: 3,
       deletedFolders: 2,
       freedBytes: 9,
-      hint: expect.stringContaining('memory_restore'),
+      hint: expect.stringContaining('amber_restore'),
     });
     expect(existsSync(f.storage.localPath(String(pdfNode?.storageKey)))).toBe(
       false,

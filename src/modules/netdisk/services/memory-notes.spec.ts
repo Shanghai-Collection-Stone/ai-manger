@@ -77,7 +77,7 @@ async function fixture() {
   };
 }
 
-describe('团队记忆笔记', () => {
+describe('Amber 笔记', () => {
   let f: Awaited<ReturnType<typeof fixture>>;
   const saved: Record<string, string | undefined> = {};
 

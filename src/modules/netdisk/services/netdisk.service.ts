@@ -277,7 +277,7 @@ export class NetdiskService {
     };
     await this.nodes.insertOne(doc);
     await this.reserveUsage(tenantId, scope.workspaceId, size);
-    // 团队记忆：补解析等着它的链接，.md 正文搬进库成为笔记
+    // Amber：补解析等着它的链接，.md 正文搬进库成为笔记
     if (drive)
       await this.drive
         .afterRestCreated(currentUser, doc)

@@ -13,7 +13,10 @@ import type {
   GalleryPublicImage,
   GallerySearchResult,
 } from '../entities/gallery-image.entity.js';
-import { GALLERY_MATERIAL_TAGS } from '../gallery.constants.js';
+import {
+  GALLERY_MATERIAL_TAGS,
+  GALLERY_VIDEO_FRAME_TAGS,
+} from '../gallery.constants.js';
 import { hasUsableEmbedding, toStoredEmbedding } from '../gallery-embedding.js';
 import {
   GalleryTagLinkService,
@@ -46,6 +49,13 @@ export const GALLERY_COVER_TAGS = [
  * @keyword-en gallery-image-type, material-image-type
  */
 export type GalleryImageType = 'all' | 'regular' | 'collage' | 'material';
+
+/**
+ * @description 图片库浏览范围：全部可浏览图片或其中用户上传的图片。
+ * @keyword-cn 图库浏览范围, 用户上传图片
+ * @keyword-en gallery-view, user-uploaded-images
+ */
+export type GalleryView = 'library' | 'uploads';
 
 /** 不算普通图的系统标签：封面类标签加素材图标签 */
 const NON_REGULAR_TAGS: string[] = [
@@ -410,7 +420,7 @@ export class GalleryService {
   }
 
   /**
-   * @description 批量创建图片记录并为每条记录生成Embedding（向量服务不可用时存空数组，不写全 0 向量）；标签规整后写入标签关联表，不再存到图片文档上。
+   * @description 批量创建图片记录并生成向量；图片来源写入图片文档，标签写入关联表。抖音首尾帧即使走上传接口也标为出片中间图。
    * @param {GalleryImageCreateInput[]} inputs - 批量创建输入。
    * @returns {Promise<GalleryImageEntity[]>} 新建图片实体数组。
    * @throws {Error} 当数据库写入失败或Embedding服务异常且未能回退时抛出。
@@ -454,6 +464,9 @@ export class GalleryService {
         scope: (input.scope ?? 'tenant') as 'platform' | 'tenant',
         tenantId: input.tenantId,
         groupId: input.groupId,
+        source: GALLERY_VIDEO_FRAME_TAGS.some((tag) =>
+          tagsByIndex[idx].includes(tag),
+        ) ? 'video-frame' : input.source ?? 'generated',
         originalName: input.originalName,
         fileName: input.fileName,
         url: input.url,
@@ -548,6 +561,7 @@ export class GalleryService {
       favoriteOnly?: boolean;
       offset?: number;
       keyword?: string;
+      view?: GalleryView;
     },
   ): Promise<GalleryImageEntity[]> {
     const {
@@ -563,6 +577,7 @@ export class GalleryService {
       favoriteOnly = false,
       offset = 0,
       keyword,
+      view,
     } = options ?? {};
     const resolvedSort = sort ?? (sortOrder === 'asc' ? 'oldest' : 'newest');
     const sortDirection = resolvedSort === 'oldest' ? 1 : -1;
@@ -571,6 +586,7 @@ export class GalleryService {
     const clauses: Record<string, unknown>[] = [scope];
     const normalizedTags = this.normalizeTags(tags);
     const singleTag = tag ? this.normalizeTags([tag]) : [];
+    if (view) clauses.push(await this.buildGalleryViewFilter(scopeKey, view));
     if (imageType && imageType !== 'all') {
       clauses.push(
         await this.buildImageTypeFilter(scopeKey, imageType, [
@@ -687,32 +703,49 @@ export class GalleryService {
   }
 
   /**
-   * @description 精确统计当前图片可见范围内的图片（含素材图）、其中的素材图、收藏和去重标签数量；标签数只扫关联表索引，不读图片文档。
+   * @description 精确统计图片、收藏与标签数量；图片库模式使用和列表一致的浏览范围，并统计用户上传数。
    * @keyword-cn 图库精确统计, 可见范围计数
    * @keyword-en gallery-exact-stats, visibility-count
    */
   async getAccessibleStats(
     userId: string | undefined,
     tenantId?: string,
+    libraryView = false,
   ): Promise<{
     images: number;
     materials: number;
     favorites: number;
     tags: number;
+    uploads?: number;
   }> {
-    const filter = this.buildTenantFilter(userId, tenantId);
+    const scope = this.buildTenantFilter(userId, tenantId);
     const scopeKey = this.scopeKeyOf(tenantId);
-    const materialFilter = await this.buildImageTypeFilter(
-      scopeKey,
-      'material',
-    );
-    const [images, materials, favorites, tags] = await Promise.all([
+    const [materialFilter, libraryFilter, uploadsFilter] = await Promise.all([
+      this.buildImageTypeFilter(scopeKey, 'material'),
+      libraryView
+        ? this.buildGalleryViewFilter(scopeKey, 'library')
+        : undefined,
+      libraryView
+        ? this.buildGalleryViewFilter(scopeKey, 'uploads')
+        : undefined,
+    ]);
+    const filter = libraryFilter ? { $and: [scope, libraryFilter] } : scope;
+    const [images, materials, favorites, tags, uploads] = await Promise.all([
       this.images.countDocuments(filter),
       this.images.countDocuments({ $and: [filter, materialFilter] }),
       this.images.countDocuments({ $and: [filter, { favorite: true }] }),
       this.tagLinks.countDistinctTags(scopeKey),
+      uploadsFilter
+        ? this.images.countDocuments({ $and: [scope, uploadsFilter] })
+        : undefined,
     ]);
-    return { images, materials, favorites, tags };
+    return {
+      images,
+      materials,
+      favorites,
+      tags,
+      ...(uploads === undefined ? {} : { uploads }),
+    };
   }
 
   /**
@@ -1096,6 +1129,40 @@ export class GalleryService {
     return {
       ...base,
       tenantId: currentTenantId,
+    };
+  }
+
+  /**
+   * @description 生成图库导航过滤条件。新图片按入库来源判断，旧图片用关联标签及出片流程写入的原名和描述识别。
+   * @keyword-cn 图库来源筛选, 首尾帧排除
+   * @keyword-en gallery-source-filter, exclude-video-frames
+   */
+  private async buildGalleryViewFilter(
+    scopeKey: string,
+    view: GalleryView,
+  ): Promise<Record<string, unknown>> {
+    const uploadsOnly = view === 'uploads';
+    const excludedTags = uploadsOnly
+      ? [
+          ...NON_REGULAR_TAGS.filter((tag) => tag !== '我的素材' && tag !== '抖音探店人脸'),
+          '动态封面',
+          '动态拼图',
+          '动态内页',
+          '自动拼图',
+        ]
+      : [...GALLERY_VIDEO_FRAME_TAGS];
+    const excludedIds = await this.tagLinks.imageIdsWithAnyTag(scopeKey, excludedTags);
+    const legacyExclusions: Record<string, unknown>[] = [
+      { id: { $in: excludedIds } },
+      { originalName: { $regex: '^探店尾帧-[0-9]+\\.jpg$' } },
+      { description: { $regex: '^抖音探店人物首帧[:：]' } },
+    ];
+    if (uploadsOnly) legacyExclusions.push({ isCollage: true });
+    return {
+      $or: [
+        { source: { $in: uploadsOnly ? ['upload'] : ['upload', 'generated'] } },
+        { source: { $exists: false }, $nor: legacyExclusions },
+      ],
     };
   }
 

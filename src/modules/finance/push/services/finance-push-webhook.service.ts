@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -9,6 +10,10 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { FinanceBindingService } from '../../config/services/finance-binding.service.js';
 import { FinancePushConfigService } from './finance-push-config.service.js';
 import type { FinancePushLogEntry } from './finance-push-runner.service.js';
+import {
+  FinanceServiceTokenService,
+  type FinanceServicePrincipal,
+} from './finance-service-token.service.js';
 import {
   FinancePushRunnerService,
   type FinancePushRunResult,
@@ -99,7 +104,9 @@ export type FinancePushWebhookResponse =
   | FinancePushWebhookProbe;
 
 /**
- * @description Receives finance push webhooks, verifies optional HMAC signature, starts push jobs, and reports progress to hook.reportUrl.
+ * @description Receives finance push webhooks, starts push jobs, and reports progress to hook.reportUrl.
+ *   鉴权两种:财务系统带本系统下发的服务令牌(Authorization: Bearer,授权开通时自动领取,租户直接取令牌里的,
+ *   不用手填 webhook 地址和共享密钥);没带令牌的旧版财务系统仍走可选 HMAC 签名 + 外部租户 ID 映射。
  * @keyword-en finance-push-webhook-service, webhook-progress-report
  * @keyword-cn 财务推送webhook服务, 进度回报
  */
@@ -111,6 +118,7 @@ export class FinancePushWebhookService {
     private readonly runnerService: FinancePushRunnerService,
     private readonly bindingService: FinanceBindingService,
     private readonly configService: FinancePushConfigService,
+    private readonly serviceTokens: FinanceServiceTokenService,
   ) {}
 
   /**
@@ -126,8 +134,9 @@ export class FinancePushWebhookService {
     if (this.isProbeRequest(req, body)) {
       return this.probe(req, body, { log: false });
     }
-    this.verifySignature(req, body);
-    const context = await this.parseContext(req, body);
+    const principal = await this.authenticateServiceToken(req);
+    if (!principal) this.verifySignature(req, body);
+    const context = await this.parseContext(req, body, principal);
     void this.processAccepted(context);
     return {
       ok: true,
@@ -353,6 +362,21 @@ export class FinancePushWebhookService {
   }
 
   /**
+   * @description 带了 Bearer 令牌就按服务令牌校验(必须有 push:trigger 权限,无效直接 401);没带返回 null 走旧的签名方式
+   * @keyword-en authenticate-finance-service-token, push-trigger
+   * @keyword-cn 校验服务令牌, 触发推送
+   */
+  private async authenticateServiceToken(
+    req: Request,
+  ): Promise<FinanceServicePrincipal | null> {
+    const auth = req.headers?.authorization;
+    const header = Array.isArray(auth) ? auth[0] : auth;
+    if (typeof header !== 'string' || !/^Bearer\s+\S/i.test(header))
+      return null;
+    return this.serviceTokens.authenticate(header, 'push:trigger');
+  }
+
+  /**
    * @description Read webhook secret from env with backwards-compatible names.
    * @keyword-en resolve-webhook-secret, webhook-secret
    * @keyword-cn 解析webhook密钥, webhook密钥
@@ -373,6 +397,7 @@ export class FinancePushWebhookService {
   private async parseContext(
     req: Request,
     body: unknown,
+    principal: FinanceServicePrincipal | null = null,
   ): Promise<FinancePushWebhookContext> {
     if (!this.isRecord(body)) {
       throw new BadRequestException('FINANCE_WEBHOOK_BODY_INVALID');
@@ -389,13 +414,26 @@ export class FinancePushWebhookService {
     if (event !== REQUIRED_PUSH_EVENT) {
       throw new BadRequestException('FINANCE_WEBHOOK_EVENT_UNSUPPORTED');
     }
-    const tenantId =
+    const bodyTenantId =
       this.pickString(body, ['tenantId']) ||
       this.pickString(binding, ['tenantId']);
+    // 带服务令牌:租户以令牌为准,请求里的财务租户只做核对
+    if (
+      principal &&
+      bodyTenantId &&
+      bodyTenantId !== principal.financeTenantId
+    ) {
+      throw new ConflictException(
+        'FINANCE_WEBHOOK_TENANT_MISMATCH：请求里的财务租户和服务令牌代表的不一致',
+      );
+    }
+    const tenantId = principal?.financeTenantId || bodyTenantId;
     if (!tenantId) {
       throw new BadRequestException('FINANCE_WEBHOOK_TENANT_REQUIRED');
     }
-    const scopeId = await this.resolveWebhookScopeId(tenantId);
+    const scopeId = principal
+      ? principal.tenantId
+      : await this.resolveWebhookScopeId(tenantId);
     const input = this.isRecord(payload.input) ? payload.input : {};
     const { startDate, endDate } = this.extractDateWindow(payload, input);
     const hook = this.extractHook(req, body, payload);

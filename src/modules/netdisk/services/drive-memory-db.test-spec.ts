@@ -4,7 +4,7 @@ import { ObjectId } from 'mongodb';
 
 /**
  * @description 网盘与行为埋点单测用的内存 Mongo：只实现用到的查询与更新子集(null 匹配缺失字段、数组包含、点号路径、$in/$all/$ne/$exists/比较/$regex/$or、
- *   $set/$inc/$setOnInsert/upsert、findOneAndUpdate 排序、$concat/$substrCP 管道更新、$match/$unwind/$group($sum/$addToSet) 聚合、唯一索引含部分索引)。
+ *   $set/$inc/$setOnInsert/$unset/upsert(含 findOneAndUpdate)、findOneAndUpdate 排序、$concat/$substrCP 管道更新、$match/$unwind/$group($sum/$addToSet) 聚合、唯一索引含部分索引)。
  *   文件名以 `-spec.ts` 结尾：不进构建产物，也不会被 jest 当成测试文件执行。
  * @keyword-cn 内存Mongo, 网盘单测
  * @keyword-en memory-mongo, drive-test-db
@@ -321,7 +321,20 @@ export class MemoryCollection {
     const doc = hits[0];
     const wrap = (value: Doc | null) =>
       options.includeResultMetadata ? { value } : value;
-    if (!doc) return wrap(null);
+    if (!doc) {
+      if (!options.upsert) return wrap(null);
+      // upsert：按过滤条件里的等值字段建一条，再套更新($setOnInsert 生效)；returnDocument 'after' 才返回新文档
+      const created: Doc = Object.fromEntries(
+        Object.entries(filter).filter(([key]) => !key.startsWith('$')),
+      );
+      applyUpdate(created, update, true);
+      const { insertedId } = await this.insertOne(created);
+      return wrap(
+        options.returnDocument === 'after'
+          ? copy(this.docs.find((item) => same(item._id, insertedId)) as Doc)
+          : null,
+      );
+    }
     const next = copy(doc);
     applyUpdate(next, update, false);
     this.checkUnique(next, doc._id);

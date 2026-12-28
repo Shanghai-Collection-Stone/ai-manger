@@ -69,6 +69,7 @@ function toolsFixture() {
   };
   const gallery = {
     findAccessibleImages: jest.fn().mockResolvedValue([]),
+    updateImageMeta: jest.fn(),
     createMany: jest.fn().mockResolvedValue([
       {
         id: 5,
@@ -379,10 +380,66 @@ describe('MCP 业务工具', () => {
       height: 3,
       mimeType: 'image/jpeg',
       scope: 'tenant',
+      tags: ['红色'],
     });
     expect(uploaded.fileName).toMatch(/^mcp-[a-f0-9-]+\.jpg$/);
     expect(
       (await sharp(write.mock.calls[0][1] as Buffer).metadata()).format,
     ).toBe('jpeg');
+  });
+
+  it('独立授权后更新当前租户的图片标签，并返回公开图片', async () => {
+    const f = toolsFixture();
+    const input = { imageId: 5, addTags: [' 室内 '], removeTags: ['户外'] };
+    await expect(
+      f.service.execute(
+        { ...f.principal, permissions: ['image_upload'] },
+        'image_update_tags',
+        input,
+      ),
+    ).rejects.toThrow('MCP_TOOL_NOT_ALLOWED');
+    await expect(
+      f.service.execute(f.principal, 'image_update_tags', {
+        ...input,
+        tenantId: 'other',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      f.service.execute(f.principal, 'image_update_tags', { imageId: 5 }),
+    ).rejects.toThrow();
+    expect(f.gallery.updateImageMeta).not.toHaveBeenCalled();
+
+    f.gallery.updateImageMeta.mockResolvedValueOnce({
+      id: 5,
+      url: '/static/uploads/safe.jpg',
+      originalName: 'photo',
+      tags: ['室内'],
+      tenantId: f.principal.tenantId,
+    });
+    const result = await f.service.execute(
+      f.principal,
+      'image_update_tags',
+      input,
+    );
+    expect(f.gallery.updateImageMeta).toHaveBeenCalledWith({
+      id: 5,
+      userId: f.principal.username,
+      tenantId: f.principal.tenantId,
+      addTags: ['室内'],
+      removeTags: ['户外'],
+    });
+    expect(result).toMatchObject({
+      image: {
+        id: 5,
+        url: 'https://example.test/static/uploads/safe.jpg',
+        tags: ['室内'],
+      },
+    });
+    expect(result).not.toHaveProperty('image.tenantId');
+
+    f.gallery.updateImageMeta.mockResolvedValueOnce(null);
+    await expect(
+      f.service.execute(f.principal, 'image_update_tags', input),
+    ).rejects.toThrow('MCP_IMAGE_NOT_FOUND');
   });
 });

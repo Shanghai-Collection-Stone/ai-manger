@@ -26,6 +26,8 @@ AI 抖音工作台（douyin-workbench）
 - `controller/douyin-workbench.controller.ts` — 抖音工作台鉴权 REST 接口。
 - `scene-templates/*.json` — 预设版式模板（配方）：一份文件一套版式，文件名即模板 ID；写法见同目录 `README.md`。`nest-cli.json` 把它们拷进 `dist`。
 - `services/douyin-video-scene-template.ts` — 预设版式模板：读文件与校验规整（`readSceneTemplate`、`loadSceneTemplates`，按修改时间缓存）、给 AI 的模板清单（`sceneTemplateCatalog`）、当前该用的模板（`activeSceneTemplate`）、配色与窗口（`templateColors`、`templateWindow`）和通用排版器（`layoutTemplateLayers`）。
+- `services/douyin-video-scene-availability.ts` — 版式启用清单（`scene-templates/_enabled.json`）：哪些预设模板与内置风格启用、默认用哪套。
+- `services/douyin-video-scene-top-bottom.spec.ts` — 默认的上下模板与启用清单：窗口不出画布、每段上下排版、停用的模板自动换掉、下拉框只给启用的。
 - `services/douyin-video-scene-template.spec.ts` — 配方校验与默认值、颜色写法、占位文字、自带模板全部可读、窗口规则、模板优先级、每份模板四种版式都排得出来，以及排版服务按模板排、用户锁定与模板缺失兜底测试。
 - `controller/douyin-workbench.dto.ts` — 选题、分镜、生成、发布和抓取输入校验。
 - `entities/douyin-workbench.entity.ts` — 选题、分镜、素材引用和直连调用实体。
@@ -234,6 +236,13 @@ AI 抖音工作台（douyin-workbench）
   - 出片排版：`DouyinVideoSceneService.apply` 按「用户手动选的 > 用户锁定的上次结果 > 上次用的 > 写脚本时 AI 挑的」取模板，取到且文件还在就用 `layoutTemplateLayers` / `templateWindow` / `templateColors` 排，导演给的风格不用；`videoScenes` 记 `template`、模板的 `transition` 与最接近的内置风格 `style`。排版指纹带模板内容指纹，改了文件下次排版就重排。模板文件不在了按内置风格排。
   - 导演：`buildDirectorBrief` 收到已定的模板（`activeSceneTemplate`）时写明模板名、气质与标题口吻，不再建议挑风格。
   - 手动换：`GET scene-templates` 列出模板；`PUT topics/:id/video-scenes/style` 可传 `template`（以模板为准）或 `style`，手动换成内置风格后不再用任何模板。剪辑转场先看 `videoScenes.transition`。 | keywords: 预设版式模板, 版式配方, 分镜模式模板, scene-template, layout-recipe
+- 默认改成上下模板（2026-12-17）：用户更喜欢之前「上方标题、中间视频、下方卖点」的版式，现有的 16 套预设模板与 8 种内置风格保留但停用——
+  - 启用清单 `scene-templates/_enabled.json`（`sceneAvailability`，`douyin-video-scene-availability.ts`）：`templates` 第一个是默认模板，`styles` 为空表示内置风格全停用。`loadSceneTemplates()` / `findSceneTemplate()` 只给启用的，`loadSceneTemplatesWithErrors()` 仍读全部文件。要恢复哪套就把 ID 加回清单。
+  - `top-bottom.json` 上下模板：本地排字、不调 AI 出图。横图铺满画布宽度，竖图最窄裁到 3:4 居中；`pageOnly` 让导演给的宫格、满屏互切都改成页面（`effectiveScenePlan`），人物讲解段照旧满屏；`title.hug` 让标题贴着窗口、窗口中心固定；`window.reveal: false` 让视频从第一帧就在（桌面端 `video-scenes.cjs` 认这一项，旧外壳照旧展开入场）。
+  - 模板会动（2026-12-17）：配方里 `background.photo.live`、`title.motion: "cascade"`、`page[].motion: "pop"`，排版时图层带上 `motion`（`DouyinSceneLayer.motion`）和它要的参数——底图的模糊与亮度、标题逐字切开的横坐标 `cells`（`titleCells`，按前几个字的宽度找切点，不会把左右结构的字切断）、贴纸宽高；真正的动画在桌面端 `video-scenes.cjs`。照片底图仍照常出，给不认动法的旧桌面端用。默认封面取第 1.5 秒，动画在那之前都已到位。 | keywords: 模板动效, 逐字弹入, animated-template, title-cascade
+  - `activeSceneTemplate`：选过的模板停用了或没选过，且内置风格全停用时，用默认模板。`needsLayout` 发现上次用的模板与现在该用的不同就重排，所以旧脚本下次拼接时自动换成上下模板；用户以前手动选的停用了，不再算用户选的。
+  - 导演用 `DOUYIN_PAGE_DIRECTOR_SYSTEM`：只写两行标题、一行卖点和运镜，不选风格和版式。只启用一套模板时写脚本不再让 AI 挑（`pickableSceneTemplates`）。
+  - `GET scene-templates` 多返回 `styles`（启用的内置风格）；`setStyle` 拒绝停用的风格与模板。 | keywords: 上下模板, 启用清单, 停用模板, top-bottom-template, scene-availability
 - 简约优雅版（2026-12-02，排版规则第 5 版）：用户嫌成片像「80 年代 P 视频」，素材和剪辑改成简约优雅——
   - 素材图只画白色细线描小装饰（3 行 2 列，每格一个物件，`buildKitSheetPrompt`），不再画卡通贴纸和横幅底框，不画影视动漫 IP；拆块按格子归并（`assignKitCells`，细笔画用 `keyStickerSheet(..., { minShare })` 保住），`kitKey` 升到 `v3`；
   - 文字全在本地排：白字加字距、柔和投影（`renderKitText`、`withSoftShadow`），下面一条点缀色短细线，上面一个线描装饰；横图上下模板整组靠近视频窗口，背景是照片重度模糊压暗，不再撒光点；竖图满屏排在导演看图给的第一个空角落（`corners[0]`，靠左 / 右对齐，底部抬到字幕上方），不压人脸；
@@ -268,7 +277,7 @@ AI 抖音工作台（douyin-workbench）
 - `UpdateDouyinTopicDto()` — 校验选题、母题引用知识（空数组清空）、出镜人物（0 表示取消）、风格（空串表示取消）、参考图及完整分镜更新 | keywords: 更新抖音选题, 保存分镜, update-douyin-topic, save-storyboard
 - `DOUYIN_SCRIPT_STYLES` — 脚本风格登记表：生活随拍 / 电影质感 / 干净商业 / 纪实街头 / 高饱和潮流 / 温暖治愈 / 电影叙事 / Vlog 日记，每项含口播调性 `tone` 与画面质感 `visual`；电影叙事、Vlog 日记另有探店的叙事结构 `narrative`、画外音口吻 `speaker` 与配套版式风格 `sceneStyles` | keywords: 脚本风格, 画面质感风格, script-style, visual-style
 - `readSceneTemplate(raw,id)` — 校验并规整一份模板配方，缺名字或描述、ID 不合规时返回 null | keywords: 校验模板配方, 规整配方, read-scene-template, normalize-recipe
-- `loadSceneTemplates()` / `loadSceneTemplatesWithErrors(dir?)` — 读 `scene-templates/*.json`（下划线开头的不算），按修改时间缓存，写坏的文件记进 `errors` | keywords: 读预设模板, 模板缓存, load-scene-templates, template-cache
+- `loadSceneTemplates()` / `loadSceneTemplatesWithErrors(dir?)` — 前者只给启用的（按启用清单的顺序，第一个是默认），后者读全部 `scene-templates/*.json`（下划线开头的不算），按修改时间缓存，写坏的文件记进 `errors` | keywords: 读预设模板, 模板缓存, load-scene-templates, template-cache
 - `findSceneTemplate(id?)` / `activeSceneTemplate(topic)` — 按 ID 找模板；这条脚本现在该用哪份模板（用户手动选的优先，换成内置风格就没有；否则上次用的，再是写脚本时 AI 挑的） | keywords: 查预设模板, 当前预设模板, find-scene-template, active-scene-template
 - `sceneTemplateCatalog(templates)` — 给 AI 看的模板清单，每行「ID｜名字｜适合：题材｜描述」 | keywords: 模板清单提示词, AI挑模板, template-catalog-prompt, ai-template-pick
 - `resolveTemplateColor(ref,template,accent)` / `templateColors(template,accent)` — 颜色写法换成实际颜色；模板的页面底色、窗口遮挡色与字幕色调 | keywords: 解析模板颜色, 模板页面颜色, resolve-template-color, template-colors
@@ -1024,7 +1033,7 @@ AI 抖音工作台（douyin-workbench）
 - `DouyinWorkbenchAgentService.requestMerge(topicId,scope)` — 请求拼接成片：打开「全部出片后自动拼接」，由打开「视频制作」页的桌面端在全部出片后领取合成 | keywords: 请求拼接成片, 自动拼接, request-merge, auto-merge
 - `DouyinWorkbenchAgentService.storeList(scope)` — 门店列表（租户内共享）与各点位概况 | keywords: 门店列表, 点位概况, store-list, spot-overview
 - `DouyinWorkbenchAgentService.createStore(input,scope)` — 新建门店（同租户同名直接返回已有门店） | keywords: 新建门店, 同名复用, create-store, reuse-same-name
-- `DouyinWorkbenchAgentService.registerStorePhoto(storeId,file,scope,username)` — 把一张已落盘的门店照片登记进图库「场景图库」分组（带门店名标签），供 AI 归类成点位 | keywords: 登记门店照片, 场景图库入库, register-store-photo, scene-gallery-intake
+- `DouyinWorkbenchAgentService.registerStorePhoto(storeId,file,scope,username)` — 把已落盘的门店照片以用户上传来源登记进「场景图库」分组，供 AI 归类成点位 | keywords: 登记门店照片, 场景图库入库, register-store-photo, scene-gallery-intake
 - `DouyinWorkbenchAgentService.classifyStorePhotos(storeId,imageIds,scope)` — AI 把一批门店照片（最多 16 张）归类成点位并直接保存（与桌面端 `runClassification` 同流程：相似度预分组 → 每批 8 张交给视觉模型 → 合并进门店点位）；新点位名称由 AI 起，可用整体保存点位改名；中途失败时已归好的照片照常保存 | keywords: AI归类门店照片, 归类并保存, classify-store-photos, classify-and-save
 - `DouyinWorkbenchAgentService.saveStoreSpots(storeId,spots,scope)` — 整体保存门店点位（改名、改说明、调整图片归属或打分；没列出的已有点位会被删除） | keywords: 保存门店点位, 点位改名, save-store-spots, rename-spot
 - `DouyinWorkbenchAgentService.setStore(topicId,storeId,scope)` — 给探店脚本选门店（与桌面端 `chooseStore` 同规则）：换店时清掉已配的场景与台词来源，脚本正文保留 | keywords: 选用门店, 换店清场景, choose-store, switch-store-reset

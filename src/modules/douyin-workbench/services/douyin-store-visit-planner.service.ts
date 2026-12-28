@@ -59,7 +59,7 @@ import { STORE_VISIT_SCENE_IMAGES_PER_SPOT } from './douyin-store-visit-rules.js
 import { toSceneImage } from './douyin-segment-image.service.js';
 import { DouyinVideoDirectorService } from './douyin-video-director.service.js';
 import {
-  loadSceneTemplates,
+  pickableSceneTemplates,
   sceneTemplateCatalog,
 } from './douyin-video-scene-template.js';
 import {
@@ -943,7 +943,7 @@ export class DouyinStoreVisitPlannerService {
     // 还没定版式模板、也还没排过版时才挑，已经定好的样子不因重写脚本而变
     const templates =
       !context.topic.storeVisit?.sceneTemplate && !context.topic.videoScenes
-        ? loadSceneTemplates()
+        ? pickableSceneTemplates()
         : [];
     const templateField = templates.length ? ',"template":""' : '';
     const system = [

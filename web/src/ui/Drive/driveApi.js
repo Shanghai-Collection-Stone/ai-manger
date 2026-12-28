@@ -1,8 +1,8 @@
 /**
- * @description 团队记忆(原团队网盘)前端接口层。网页后台、独立页与桌面端「团队记忆」板块共用同一份代码
+ * @description Amber(原团队记忆、团队网盘)前端接口层。网页后台、独立页与桌面端「Amber」板块共用同一份代码
  *   (桌面端副本在 xhs-manger `src/workbench/views/drive/driveApi.js`，改动请两边同步)。
- *   鉴权读 localStorage `admin_token`，请求走 `<apiBase>/api/v2/drive/*`；桌面端 apiBase 为空，经 app:// 协议透传到 ai-manger。
- * @keyword-cn 团队记忆接口层, 网盘接口层, 共用组件
+ *   鉴权读 localStorage `admin_token`，请求走 `<apiBase>/api/v2/amber/*`(服务端旧前缀 `api/v2/drive` 只留给已发出的旧版桌面端)；桌面端 apiBase 为空，经 app:// 协议透传到 ai-manger。
+ * @keyword-cn Amber 接口层, 网盘接口层, 共用组件
  * @keyword-en memory-api-client, drive-api-client, shared-component
  */
 
@@ -25,7 +25,7 @@ export function friendlyDriveError(message, status) {
     return `请求失败（${status}）`;
   }
   if (text === 'UNAUTHORIZED') return '登录已失效，请重新登录';
-  if (text === 'PERMISSION_DENIED') return '当前账号没有团队记忆权限';
+  if (text === 'PERMISSION_DENIED') return '当前账号没有 Amber 权限';
   if (text === 'TENANT_ID_REQUIRED') return '平台管理员请先选择租户';
   if (text === 'NAME_CONFLICT') return '同一目录下已有同名文件';
   const index = text.indexOf('：');
@@ -115,8 +115,8 @@ export async function fetchPlatformTenants({ apiBase = '' } = {}) {
 }
 
 /**
- * @description 创建团队记忆接口客户端
- * @keyword-cn 团队记忆接口客户端, 网盘接口客户端
+ * @description 创建 Amber 接口客户端
+ * @keyword-cn Amber 接口客户端, 网盘接口客户端
  * @keyword-en create-drive-api
  * @param {{apiBase?: string, tenantId?: string}} [options] apiBase 为后端根地址(同源时为空)；tenantId 仅平台超管需要(租户 ID，或平台自己的空间 `platform`)。
  * @returns {object} 接口方法集合。
@@ -135,7 +135,7 @@ export function createDriveApi({ apiBase = '', tenantId = '' } = {}) {
   function clientUrl(url) {
     try {
       const parsed = new URL(url);
-      if (parsed.pathname.startsWith('/api/drive/transfer/'))
+      if (/^\/api\/(amber|drive)\/transfer\//.test(parsed.pathname))
         return `${base}${parsed.pathname}${parsed.search}`;
     } catch {
       return url;
@@ -157,7 +157,7 @@ export function createDriveApi({ apiBase = '', tenantId = '' } = {}) {
     if (tenantId) params.set('tenantId', tenantId);
     const qs = params.toString();
     const token = globalThis.localStorage?.getItem(TOKEN_KEY) || '';
-    const res = await fetch(`${base}/api/v2/drive${path}${qs ? `?${qs}` : ''}`, {
+    const res = await fetch(`${base}/api/v2/amber${path}${qs ? `?${qs}` : ''}`, {
       method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -281,17 +281,31 @@ export function createDriveApi({ apiBase = '', tenantId = '' } = {}) {
     /** patch：{enabled?, autoClassify?}（兼容只传开关布尔值） */
     setBehavior: (patch) =>
       call('PATCH', '/admin/behavior', { body: typeof patch === 'boolean' ? { enabled: patch } : patch }),
-    // 业务数据卡片(笔记里的 ![[data:类型/ID]])与 AI 整理
-    dataCards: (refs) => call('GET', '/data', { query: { refs: refs.join(',') } }),
+    // 引用卡片(笔记里的 ![[data:类型/ID]])：取卡片、找可引用的图文 / 视频 / 网页 / 知识、抓外网链接
+    // full：带全文与全部配图(点开看引用内容)
+    dataCards: (refs, options = {}) =>
+      call('GET', '/data', { query: { refs: refs.join(','), ...(options.full ? { full: '1' } : {}) } }),
+    /** input：{kind: 'article'|'video'|'link'|'knowledge', keyword?, limit?, offset?}，返回 {items, hasMore} */
+    searchRefs: (input) => call('GET', '/refs/search', { query: input }),
+    /** input：{url, refresh?}，返回 {ref, embed, card, reused} */
+    captureLink: (input) => call('POST', '/links', { body: input }),
+    // AI 整理
     automation: () => call('GET', '/automation'),
     runClassify: () => call('POST', '/admin/classify', { body: {} }),
-    // 管理员：整理历史数据(开始记录行为之前的旧数据补进团队记忆)，概况里带还能整理多少
+    // 管理员：整理历史数据(开始记录行为之前的旧数据补进 Amber)，概况里带还能整理多少
     history: () => call('GET', '/admin/history'),
     runHistory: () => call('POST', '/admin/history', { body: {} }),
     // 我的偏好笔记：概况、生成时按偏好出稿开关、立即更新(10 分钟一次)
     preferences: () => call('GET', '/preferences'),
     setPreferenceInject: (inject) => call('PATCH', '/preferences', { body: { inject } }),
     refreshPreferences: () => call('POST', '/preferences/refresh', { body: {} }),
+    // 母选题推理分析：我的母选题、开始(后台跑，轮询 insight 看进度)、历史、存成笔记、记下采纳
+    insightWorkspaces: () => call('GET', '/insights/workspaces'),
+    startInsight: (input) => call('POST', '/insights', { body: input }),
+    insight: (id) => call('GET', `/insights/${id}`),
+    insightHistory: (workspace) => call('GET', '/insights', { query: { workspace } }),
+    saveInsight: (id) => call('POST', `/insights/${id}/save`, { body: {} }),
+    adoptInsight: (id, input) => call('POST', `/insights/${id}/adopt`, { body: input }),
     upload,
     // 接入 AI：成员自己的 MCP 链接(谁生成用谁的)
     aiLinks: () => call('GET', '/ai-links'),

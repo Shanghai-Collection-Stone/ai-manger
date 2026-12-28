@@ -11,6 +11,10 @@ export const MEMORY_DATA_TYPES = [
   'xhs-topic',
   'article',
   'video',
+  /** 外网链接（Amber 抓取后存在 `amber_links`） */
+  'link',
+  /** 引用知识（knowledge 模块的 `knowledge_items`：名称 + 知识内容） */
+  'knowledge',
 ] as const;
 
 export type MemoryDataType = (typeof MEMORY_DATA_TYPES)[number];
@@ -27,7 +31,7 @@ export interface MemoryMetric {
 }
 
 /**
- * @description 业务数据卡片：笔记阅读时把数据引用换成这张卡片，AI 用 memory_data 读到同样内容。只给同租户成员看摘要。
+ * @description 业务数据卡片：笔记阅读时把数据引用换成这张卡片，AI 用 amber_data 读到同样内容。只给同租户成员看摘要。
  * @keyword-cn 业务数据卡片
  * @keyword-en memory-data-card
  */
@@ -36,7 +40,7 @@ export interface MemoryDataCard {
   type: string;
   id: string;
   found: boolean;
-  /** 类型中文名：抖音脚本、抖音作品、小红书选题、文章库文章、视频 */
+  /** 类型中文名：抖音脚本、抖音作品、小红书选题、文章库文章、视频、网页、知识 */
   label: string;
   title?: string;
   owner?: string;
@@ -54,6 +58,44 @@ export interface MemoryDataCard {
   updatedAt?: string;
   /** 关联的其他数据引用（脚本的成片、作品的脚本……） */
   related?: string[];
+  /** 全文（文章正文、脚本、网页正文、知识内容……，最多 8000 字）：AI 读（`amber_data`）与界面点开看引用内容时带，笔记里的卡片不带 */
+  content?: string;
+  /** 全部配图（文章库图文、小红书文章）：和 content 一样只在要全文时带 */
+  images?: string[];
+  /** 外网链接的原网页地址 */
+  url?: string;
+}
+
+/**
+ * @description 外网链接引用（集合 `amber_links`）：笔记里 `![[data:link/ID]]` 指向它。成员或 AI 贴一个链接，服务端抓网页存下标题、
+ *   简介、站点名、封面与正文纯文本，网页以后打不开了引用的内容还在。同一空间同一地址只存一条，再贴一次（或要求刷新）重新抓。
+ * @keyword-cn 外网链接引用
+ * @keyword-en amber-web-link
+ */
+export interface AmberLinkEntity {
+  _id: ObjectId;
+  /** 空间：租户 ID 或平台空间 `platform` */
+  tenantId: string;
+  /** 去掉 #片段后的地址（判重用，同一空间唯一；卡片「打开网页」也打开它） */
+  url: string;
+  /** 成员贴进来的原地址（带 #片段） */
+  sourceUrl: string;
+  /** page=网页，image / video=直接是图片或视频文件，file=其他文件 */
+  kind: 'page' | 'image' | 'video' | 'file';
+  title: string;
+  description: string;
+  siteName: string;
+  coverUrl?: string;
+  videoUrl?: string;
+  contentType?: string;
+  /** 网页正文纯文本（最多 2 万字） */
+  text: string;
+  /** 抓取失败的原因（失败也保留这条，按地址显示） */
+  fetchError?: string;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  fetchedAt: Date;
 }
 
 /**
@@ -184,7 +226,7 @@ export interface MemoryHistoryState {
 }
 
 /**
- * @description 还能整理进团队记忆的旧数据统计。
+ * @description 还能整理进 Amber 的旧数据统计。
  * @keyword-cn 可整理旧数据
  * @keyword-en history-available
  */

@@ -1,5 +1,5 @@
 /**
- * @description 文章生成 Todo 关联子选题时使用的资源类型，供状态轮询按子选题归位（团队记忆历史整理也按它找回子选题）。
+ * @description 文章生成 Todo 关联子选题时使用的资源类型，供状态轮询按子选题归位（Amber 历史整理也按它找回子选题）。
  * @keyword-cn 生成任务关联资源, 子选题归位
  * @keyword-en generation-todo-resource, topic-binding
  */
@@ -7,7 +7,7 @@ export const XHS_ARTICLE_TODO_RESOURCE_TYPE = 'xhs_topic';
 
 /**
  * @description 用户没写要求时生文用的默认要求（新写 / 改写）。会原样记进 Todo 的 description，
- *   团队记忆历史整理靠它分辨哪些要求是用户自己写的。
+ *   Amber 历史整理靠它分辨哪些要求是用户自己写的。
  * @keyword-cn 生文默认要求
  * @keyword-en default-article-prompt
  */

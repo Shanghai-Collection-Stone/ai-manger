@@ -16,6 +16,7 @@ import {
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import {
+  BookMarked,
   Bold,
   Brackets,
   Code,
@@ -39,6 +40,7 @@ import {
 import { wikilinkAt, wikilinkContext } from './memoryNote.js';
 import {
   insertBlock,
+  insertEmbedLines,
   insertLink,
   insertWikilink,
   livePreviewMode,
@@ -49,11 +51,12 @@ import {
 } from './noteEditorKit.js';
 
 /**
- * @description 团队记忆的 markdown 编辑器(CodeMirror 6)：默认「实时预览」(像 Obsidian，光标不在的行按排版显示，见 noteEditorKit.js)，
- *   也可切成源码；上方格式工具栏(标题、加粗、斜体、删除线、行内代码、列表、任务、引用、链接、双链、代码块、表格、分割线、插入附件、撤销重做)，
+ * @description Amber 的 markdown 编辑器(CodeMirror 6)：默认「实时预览」(像 Obsidian，光标不在的行按排版显示，见 noteEditorKit.js)，
+ *   也可切成源码；上方格式工具栏(标题、加粗、斜体、删除线、行内代码、列表、任务、引用块、链接、双链、代码块、表格、分割线、插入附件、撤销重做)，
+ *   最右边「引用知识」按钮交给外面打开引用弹窗(图文、视频、外网链接)，选好后用 ref 的 insertEmbeds 插到光标处，
  *   快捷键 Ctrl/⌘+B / I / E / K；`[[` / `![[` 输入时补全笔记和附件，`[[链接]]` 与 `#标签` 高亮，
  *   点渲染出来的链接(或 Ctrl/⌘+点击原文里的链接)跳转，粘贴或拖入文件自动上传并插入 `![[文件名]]`，Ctrl/⌘+S 立即保存。
- *   网页后台、独立页与桌面端「团队记忆」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
+ *   网页后台、独立页与桌面端「Amber」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
  * @keyword-cn 笔记编辑器, 双链补全, 粘贴上传
  * @keyword-en note-editor, codemirror, wikilink-completion
  */
@@ -86,11 +89,11 @@ const NOTE_THEME = EditorView.theme({
   },
   '.cm-content': { maxWidth: '780px', margin: '0 auto', padding: '24px 20px 40vh', caretColor: '#0f172a' },
   '.cm-line': { padding: '0' },
-  '.cm-wikilink': { color: '#7c3aed', backgroundColor: '#f5f3ff', borderRadius: '3px' },
+  '.cm-wikilink': { color: '#b45309', backgroundColor: '#fffbeb', borderRadius: '3px' },
   '.cm-hashtag': { color: '#0369a1' },
   '.cm-placeholder': { color: '#94a3b8' },
   '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'inherit', maxHeight: '18em' },
-  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: '#ede9fe', color: '#1e1b4b' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: '#fef3c7', color: '#451a03' },
   '.cm-completionDetail': { marginLeft: '0.75em', color: '#94a3b8', fontStyle: 'normal', fontSize: '12px' },
   '.cm-panels': { backgroundColor: '#f8fafc' },
 });
@@ -141,7 +144,7 @@ const TOOLS = [
   ['bullet', List, '无序列表'],
   ['ordered', ListOrdered, '有序列表'],
   ['task', ListChecks, '任务列表'],
-  ['quote', TextQuote, '引用'],
+  ['quote', TextQuote, '引用块（> 开头）'],
   '|',
   ['link', Link, '链接（Ctrl/⌘+K）'],
   ['wikilink', Brackets, '链接其他笔记 [[ ]]'],
@@ -204,12 +207,15 @@ function runFormat(view, action) {
  *   suggest?: (query: string, embed: boolean) => Promise<Array<{title: string, path: string, linkText: string, isNote: boolean}>>,
  *   onUploadFiles?: (files: File[]) => Promise<string[]>, onOpenLink?: (target: string) => void,
  *   previewContext?: {resolve?: Function, mediaUrl?: Function, dataCard?: Function},
- *   onOpenPath?: (path: string) => void, onTag?: (tag: string) => void}} props
+ *   onOpenPath?: (path: string) => void, onTag?: (tag: string) => void, onReference?: () => void,
+ *   onOpenRef?: (dataRef: string) => void}} props
  *   docKey 换笔记时变化(重建编辑状态、清空撤销历史)；value 初始内容；markdownMode 为 false 时当普通文本编辑(不补全、不上传、没有工具栏)；
  *   livePreview 实时预览(默认开，关了是源码)；suggest 补全候选；onUploadFiles 上传文件并返回要插入的链接文字；
  *   onOpenLink 点链接时回调；previewContext 实时预览里嵌入要用的数据(同 renderNoteHtml 的 context，换了对象会重画)；
- *   onOpenPath 点嵌入的附件；onTag 点嵌入里的标签。
- * @param {React.Ref<{scrollToLine: (line: number) => void, focus: () => void, getValue: () => string}>} ref 外部控制。
+ *   onOpenPath 点嵌入的附件；onTag 点嵌入里的标签；onReference 点工具栏「引用知识」(不传就不显示这个按钮)；
+ *   onOpenRef 点引用卡片(`![[data:…]]` / `[[data:…]]`)，参数是 `类型/ID`，用来弹出引用的内容。
+ * @param {React.Ref<{scrollToLine: (line: number) => void, focus: () => void, getValue: () => string,
+ *   insertEmbeds: (targets: string[]) => boolean}>} ref 外部控制(insertEmbeds 在光标处逐行插入 `![[目标]]`)。
  * @returns {JSX.Element} 编辑器。
  */
 function NoteEditor(
@@ -228,6 +234,8 @@ function NoteEditor(
     previewContext,
     onOpenPath,
     onTag,
+    onReference,
+    onOpenRef,
   },
   ref,
 ) {
@@ -246,6 +254,7 @@ function NoteEditor(
     previewContext,
     onOpenPath,
     onTag,
+    onOpenRef,
     readOnly,
     markdownMode,
   };
@@ -266,6 +275,10 @@ function NoteEditor(
     },
     getValue() {
       return viewRef.current?.state.doc.toString() ?? '';
+    },
+    insertEmbeds(targets) {
+      const view = viewRef.current;
+      return view ? insertEmbedLines(view, targets) : false;
     },
   }));
 
@@ -340,6 +353,7 @@ function NoteEditor(
               openPath: (target) => callbacks.current.onOpenPath?.(target),
               openLink: (target) => callbacks.current.onOpenLink?.(target),
               openTag: (tag) => callbacks.current.onTag?.(tag),
+              openRef: (dataRef) => callbacks.current.onOpenRef?.(dataRef),
             }),
           ]
         : []),
@@ -471,6 +485,18 @@ function NoteEditor(
               </button>
             ),
           )}
+          {onReference ? (
+            <button
+              type="button"
+              title="引用知识：插入文章库图文、视频库视频与抖音作品、外网网页"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onReference()}
+              className="ml-auto flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50"
+            >
+              <BookMarked size={14} strokeWidth={2} />
+              引用知识
+            </button>
+          ) : null}
           <input
             ref={fileRef}
             type="file"

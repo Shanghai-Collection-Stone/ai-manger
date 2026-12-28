@@ -11,15 +11,19 @@ import {
   Film,
   Folder,
   FolderOpen,
+  Globe,
   Hash,
   Image as ImageIcon,
+  Lightbulb,
   Link2,
+  LocateFixed,
   Lock,
   Music,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Upload,
   UserRound,
   Users,
   X,
@@ -36,6 +40,7 @@ import {
   joinPath,
   parentOf,
 } from './driveUi.jsx';
+import ReferenceViewer, { refTypeIcon } from './ReferenceViewer.jsx';
 import {
   NOTE_CSS,
   dataRefsOf,
@@ -47,18 +52,21 @@ import {
   renderNoteHtml,
 } from './memoryNote.js';
 import NoteEditor from './NoteEditor.jsx';
+import ReferencePicker from './ReferencePicker.jsx';
 
 /**
- * @description 团队记忆的笔记工作区(像 Obsidian)：左边目录树 / 搜索 / 标签，中间笔记编辑与阅读(双链、嵌入附件)、
+ * @description Amber 的笔记工作区(像 Obsidian)：左边目录树 / 搜索 / 标签，中间笔记编辑与阅读(双链、嵌入附件)、
  *   附件预览或文件夹内容，右边反链、出链、大纲、属性与历史版本。笔记自动保存(带版本号防覆盖，被别人或 AI 改过时提示冲突)，
  *   粘贴或拖入文件自动上传到笔记旁的「附件」文件夹并插入 `![[文件名]]`。
- *   网页后台、独立页与桌面端「团队记忆」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
- * @keyword-cn 团队记忆工作区, 笔记三栏, 双链笔记
+ *   网页后台、独立页与桌面端「Amber」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
+ * @keyword-cn Amber 工作区, 笔记三栏, 双链笔记
  * @keyword-en memory-workspace, note-three-pane, wikilink-notes
  */
 
 /** @type {string} 记住上次是编辑(实时预览)、源码还是阅读。 */
-const MODE_KEY = 'memory_note_mode';
+const MODE_KEY = 'amber_note_mode';
+/** @type {string} 改名 Amber 之前的键，新键没有时读它。 */
+const LEGACY_MODE_KEY = 'memory_note_mode';
 /** @type {number} 停止输入多久后自动保存(毫秒)。 */
 const AUTOSAVE_MS = 1500;
 /** @type {number} 附件内嵌地址多久后重新取(签名链接 15 分钟过期)。 */
@@ -81,7 +89,7 @@ const CHANNEL_LABEL = { web: '网页', mcp: 'AI', system: '系统' };
 /** @description 读本地记住的编辑 / 源码 / 阅读模式。 */
 function readMode() {
   try {
-    const saved = globalThis.localStorage?.getItem(MODE_KEY);
+    const saved = globalThis.localStorage?.getItem(MODE_KEY) ?? globalThis.localStorage?.getItem(LEGACY_MODE_KEY);
     return saved === 'read' || saved === 'source' ? saved : 'edit';
   } catch {
     return 'edit';
@@ -109,8 +117,8 @@ const KIND_ICONS = {
 function NodeIcon({ item, open = false, size = 15 }) {
   let entry;
   if (item.type === 'folder') {
-    if (item.system === 'home') entry = [UserRound, 'text-violet-500'];
-    else if (item.system === 'members') entry = [Users, 'text-violet-500'];
+    if (item.system === 'home') entry = [UserRound, 'text-amber-600'];
+    else if (item.system === 'members') entry = [Users, 'text-amber-600'];
     else entry = [open ? FolderOpen : Folder, 'text-slate-400'];
   } else if (isNoteName(item.name || item.path)) entry = [FileText, 'text-slate-400'];
   else entry = KIND_ICONS[item.kind] || KIND_ICONS.other;
@@ -144,8 +152,8 @@ function accessText(item) {
 }
 
 /**
- * @description 团队记忆工作区
- * @keyword-cn 团队记忆工作区
+ * @description Amber 工作区
+ * @keyword-cn Amber 工作区
  * @keyword-en memory-workspace
  * @param {{api: object, overview: object, tags: Array<{name: string, fileCount: number, description?: string}>,
  *   onTagsChanged: () => Promise<void>, onNotice: (text: string) => void, onError: (text: string) => void,
@@ -365,17 +373,26 @@ export default function MemoryWorkspace({
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               placeholder="搜索标题、正文…"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2 text-[13px] outline-none transition focus:border-violet-400 focus:bg-white"
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2 text-[13px] outline-none transition focus:border-amber-400 focus:bg-white"
             />
           </label>
           <button
             type="button"
             title="新建笔记"
             aria-label="新建笔记"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-violet-600 text-white transition hover:bg-violet-700"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-amber-600 text-white transition hover:bg-amber-700"
             onClick={() => setDialog({ type: 'new-note', folder: defaultFolder() })}
           >
             <Plus size={16} />
+          </button>
+          <button
+            type="button"
+            title="上传 PDF、Word、图片等文件到目录"
+            aria-label="上传文件"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100"
+            onClick={() => setDialog({ type: 'upload', folder: defaultFolder() })}
+          >
+            <Upload size={15} />
           </button>
         </div>
         {tagFilter.length ? (
@@ -384,7 +401,7 @@ export default function MemoryWorkspace({
               <button
                 type="button"
                 key={tag}
-                className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-violet-700 hover:bg-violet-200"
+                className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-amber-700 hover:bg-amber-200"
                 onClick={() => setTagFilter((prev) => prev.filter((item) => item !== tag))}
               >
                 #{tag}
@@ -401,9 +418,9 @@ export default function MemoryWorkspace({
               <button
                 type="button"
                 onClick={() => open(null)}
-                className={`mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${!selected ? 'bg-violet-100/70 font-medium text-violet-800' : 'text-slate-600 hover:bg-slate-100'}`}
+                className={`mb-1 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${!selected ? 'bg-amber-100/70 font-medium text-amber-800' : 'text-slate-600 hover:bg-slate-100'}`}
               >
-                <Compass size={15} className="shrink-0 text-violet-500" />
+                <Compass size={15} className="shrink-0 text-amber-600" />
                 概览
               </button>
               <TreeLevel
@@ -441,7 +458,7 @@ export default function MemoryWorkspace({
                   key={tag.name}
                   title={tag.description}
                   onClick={() => setTagFilter((prev) => (prev.includes(tag.name) ? prev : [...prev, tag.name]))}
-                  className={`rounded-full px-2 py-0.5 ${tagFilter.includes(tag.name) ? 'bg-violet-600 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-violet-300'}`}
+                  className={`rounded-full px-2 py-0.5 ${tagFilter.includes(tag.name) ? 'bg-amber-600 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-amber-300'}`}
                 >
                   {tag.name} <span className="opacity-60">{tag.fileCount}</span>
                 </button>
@@ -575,7 +592,7 @@ export default function MemoryWorkspace({
           onTagsChanged={onTagsChanged}
           onClose={() => setDialog(null)}
           onDone={() => {
-            onNotice('上传完成，在笔记里写 ![[文件名]] 就能嵌入');
+            onNotice('上传完成');
             void reloadLoaded([dialog.folder]);
             void onTagsChanged();
           }}
@@ -655,7 +672,7 @@ function TreeLevel({ items, depth, children, expanded, selectedPath, myHome, onT
     return (
       <React.Fragment key={item.path}>
         <div
-          className={`group flex items-center rounded-lg ${selectedPath === item.path ? 'bg-violet-100/70 font-medium text-violet-800' : 'hover:bg-slate-100'}`}
+          className={`group flex items-center rounded-lg ${selectedPath === item.path ? 'bg-amber-100/70 font-medium text-amber-800' : 'hover:bg-slate-100'}`}
           style={{ paddingLeft: depth * 14 }}
         >
           <button
@@ -722,7 +739,7 @@ function SearchResults({ results, selectedPath, onOpen }) {
           type="button"
           key={item.path}
           onClick={() => onOpen(item)}
-          className={`block w-full rounded-lg px-2 py-2 text-left ${selectedPath === item.path ? 'bg-violet-100/70' : 'hover:bg-slate-100'}`}
+          className={`block w-full rounded-lg px-2 py-2 text-left ${selectedPath === item.path ? 'bg-amber-100/70' : 'hover:bg-slate-100'}`}
         >
           <span className="flex items-center gap-2">
             {iconOf(item)}
@@ -770,18 +787,25 @@ function Crumbs({ path, onOpenPath }) {
 const canSetAccess = (item, me) => Boolean(item?.owner) && item.system !== 'members' && (me.isAdmin || item.owner === me.name);
 
 /**
- * @description 概览：最近更新的笔记、被链接但还没建的笔记、最近删除
- * @keyword-cn 记忆概览
- * @keyword-en memory-overview-pane
+ * @description 概览：Amber 是什么(笔记里引用图文、视频、网页)、最近更新的笔记、最近抓取的网页、被链接但还没建的笔记、最近删除，
+ *   最后才是作品自动整理(AI 分类)
+ * @keyword-cn Amber 概览
+ * @keyword-en amber-overview-pane
  */
 function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
   const [recent, setRecent] = useState(null);
   const [unresolved, setUnresolved] = useState(null);
   const [deleted, setDeleted] = useState(null);
   const [automation, setAutomation] = useState(null);
+  const [webLinks, setWebLinks] = useState(null);
+  const [viewing, setViewing] = useState(null);
 
   useEffect(() => {
     let active = true;
+    api
+      .searchRefs?.({ kind: 'link', limit: 6 })
+      .then((result) => active && setWebLinks(result.items || []))
+      .catch(() => active && setWebLinks([]));
     api
       .automation?.()
       .then((result) => active && setAutomation(result))
@@ -806,7 +830,7 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
   const card = 'overflow-hidden rounded-2xl border border-slate-200/70 bg-white';
   const cardHead = (Icon, title, extra = null) => (
     <h3 className="flex items-center gap-2 border-b border-slate-100 px-4 py-3 text-[13px] font-semibold text-slate-800">
-      <Icon size={15} className="shrink-0 text-violet-500" />
+      <Icon size={15} className="shrink-0 text-amber-600" />
       <span className="shrink-0 whitespace-nowrap">{title}</span>
       {extra ? <span className="ml-auto min-w-0 truncate text-xs font-normal text-slate-400">{extra}</span> : null}
     </h3>
@@ -823,13 +847,28 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
       <div className="mx-auto w-full max-w-6xl space-y-4 p-5 text-[13px]">
         <section className={`${card} flex flex-wrap items-center gap-4 p-5`}>
           <div className="min-w-0 flex-1 basis-96">
-            <h2 className="text-lg font-semibold text-slate-900">团队记忆</h2>
+            <h2 className="text-lg font-semibold text-slate-900">Amber</h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              像 Obsidian 一样的 markdown 笔记库，人和 AI 共用。用 <code className="rounded bg-slate-100 px-1">[[笔记名]]</code>{' '}
-              链接其他笔记，用 <code className="rounded bg-slate-100 px-1">![[图片.png]]</code> 嵌入附件（直接粘贴或拖进编辑器），
-              正文里的 <code className="rounded bg-slate-100 px-1">#标签</code> 和开头 <code className="rounded bg-slate-100 px-1">---</code>{' '}
-              之间的属性都会被识别。个人目录以外是团队区域，全员可写；个人目录默认只有自己能改，可以把某个目录设为团队。
+              团队的知识库，人和 AI 共用。写笔记时点工具栏「引用知识」，把文章库图文、视频库视频与抖音作品、引用知识、外网网页插进笔记（显示成卡片，
+              点开看全文；网页会抓下标题、封面和正文，原网页没了内容还在）；AI 读这篇笔记时会一起读到引用的全文。用{' '}
+              <code className="rounded bg-slate-100 px-1">[[笔记名]]</code> 串起笔记，粘贴或拖入图片视频直接嵌入，
+              <code className="rounded bg-slate-100 px-1">#标签</code> 和开头 <code className="rounded bg-slate-100 px-1">---</code>{' '}
+              之间的属性都会被识别。个人目录以外是团队区域，全员可写。
             </p>
+            <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+              {[
+                [FileText, '图文', '文章库'],
+                [Film, '视频', '视频库 · 抖音作品'],
+                [Lightbulb, '知识', '门店信息、卖点、价格规则'],
+                [Globe, '网页', '外网链接自动抓取'],
+              ].map(([Icon, label, hint]) => (
+                <span key={label} className="flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">
+                  <Icon size={12} aria-hidden="true" />
+                  引用{label}
+                  <span className="text-amber-500">· {hint}</span>
+                </span>
+              ))}
+            </div>
           </div>
           <div className="grid shrink-0 grid-cols-3 gap-2">
             {stat('笔记', overview.stats?.noteCount ?? 0)}
@@ -850,7 +889,7 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
                     type="button"
                     key={item.path}
                     onClick={() => onOpen(item.path)}
-                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-violet-50/50"
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-amber-50/50"
                   >
                     <FileText size={16} className="shrink-0 text-slate-400" />
                     <span className="min-w-0 flex-1">
@@ -869,38 +908,51 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
           </section>
 
           <div className="space-y-4">
-            {automation ? (
-              <section className={card}>
-                {cardHead(
-                  Sparkles,
-                  'AI 分类',
-                  `作品笔记 ${automation.works} 篇${automation.pending ? ` · ${automation.pending} 篇待归类` : ''}${automation.running ? ' · 正在整理…' : ''}`,
-                )}
-                <div className="p-4">
-                  {automation.categories?.length ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {automation.categories.map((item) => (
-                        <button
-                          type="button"
-                          key={item.name}
-                          onClick={() => onOpen(item.path)}
-                          className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs text-emerald-700 hover:bg-emerald-100"
-                          title={item.description || item.name}
-                        >
-                          {item.name}
-                          <span className="ml-1 opacity-60">{item.workCount}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs leading-relaxed text-slate-400">
-                      成员出了成片、把文章存进文章库后，会在自己个人目录的「作品」下自动生成作品笔记；AI
-                      归类后，分类笔记（每类的说明、规律、表现和作品）会出现在「/分类」文件夹并列在这里。
-                    </p>
-                  )}
+            <section className={card}>
+              {cardHead(Globe, '最近抓取的网页', '在笔记里「引用知识 → 外网链接」')}
+              {webLinks === null ? (
+                <p className="px-4 py-3 text-xs text-slate-400">载入中…</p>
+              ) : webLinks.length ? (
+                <div className="divide-y divide-slate-100">
+                  {webLinks.map((item) => (
+                    <button
+                      type="button"
+                      key={item.ref}
+                      onClick={() => setViewing(item)}
+                      className="flex w-full items-center gap-2.5 px-4 py-2 text-left transition hover:bg-amber-50/50"
+                      title={`看抓下来的内容：${item.url || ''}`}
+                    >
+                      {item.coverUrl ? (
+                        <img
+                          src={item.coverUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          className="h-9 w-12 shrink-0 rounded bg-slate-100 object-cover"
+                          onError={(event) => {
+                            event.currentTarget.style.visibility = 'hidden';
+                          }}
+                        />
+                      ) : (
+                        <span className="flex h-9 w-12 shrink-0 items-center justify-center rounded bg-slate-100 text-slate-400">
+                          <Globe size={14} />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium text-slate-800">{item.title}</span>
+                        <span className="block truncate text-[11px] text-slate-400">
+                          {[item.status, item.owner, formatTime(item.updatedAt)].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
                 </div>
-              </section>
-            ) : null}
+              ) : (
+                <p className="px-4 py-3 text-xs leading-relaxed text-slate-400">
+                  还没有引用过外网网页。编辑笔记时点「引用知识」，在「外网链接」里贴一个链接试试。
+                </p>
+              )}
+            </section>
 
             {unresolved?.length ? (
               <section className={card}>
@@ -911,7 +963,7 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
                       type="button"
                       key={item.target}
                       onClick={() => onCreate(item.target)}
-                      className="rounded-full border border-dashed border-violet-300 px-2.5 py-0.5 text-xs text-violet-600 hover:bg-violet-50"
+                      className="rounded-full border border-dashed border-amber-300 px-2.5 py-0.5 text-xs text-amber-700 hover:bg-amber-50"
                       title="点击在我的目录新建"
                     >
                       {item.target}
@@ -942,9 +994,50 @@ function OverviewPane({ api, overview, onOpen, onCreate, onRestore }) {
                 </div>
               </section>
             ) : null}
+            {automation ? (
+              <section className={card}>
+                {cardHead(
+                  Sparkles,
+                  '作品自动整理',
+                  `作品笔记 ${automation.works} 篇${automation.pending ? ` · ${automation.pending} 篇待归类` : ''}${automation.running ? ' · 正在整理…' : ''}`,
+                )}
+                <div className="p-4">
+                  {automation.categories?.length ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {automation.categories.map((item) => (
+                        <button
+                          type="button"
+                          key={item.name}
+                          onClick={() => onOpen(item.path)}
+                          className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs text-emerald-700 hover:bg-emerald-100"
+                          title={item.description || item.name}
+                        >
+                          {item.name}
+                          <span className="ml-1 opacity-60">{item.workCount}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs leading-relaxed text-slate-400">
+                      成员出了成片、把文章存进文章库后，会在自己个人目录的「作品」下自动生成作品笔记；AI
+                      归类后，分类笔记（每类的说明、规律、表现和作品）会出现在「/分类」文件夹并列在这里。
+                    </p>
+                  )}
+                </div>
+              </section>
+            ) : null}
+
           </div>
         </div>
       </div>
+      {viewing ? (
+        <ReferenceViewer
+          api={api}
+          refId={viewing.ref}
+          initialCard={{ ...viewing, found: true, label: '网页', link: viewing.url }}
+          onClose={() => setViewing(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -967,7 +1060,7 @@ function FolderPane({ path, listing, me, onLoad, onOpen, onDialog, onDropFiles }
 
   return (
     <div
-      className={`relative flex min-w-0 flex-1 flex-col ${dragging ? 'bg-violet-50' : ''}`}
+      className={`relative flex min-w-0 flex-1 flex-col ${dragging ? 'bg-amber-50' : ''}`}
       onDragOver={(event) => {
         if (!writable || !event.dataTransfer?.types?.includes('Files')) return;
         event.preventDefault();
@@ -999,7 +1092,7 @@ function FolderPane({ path, listing, me, onLoad, onOpen, onDialog, onDropFiles }
               新建文件夹
             </button>
             <button type="button" className={btn.ghost} disabled={!writable} onClick={() => onDialog({ type: 'upload', folder: path })}>
-              上传附件
+              上传文件
             </button>
             <button type="button" className={btn.ghost} disabled={!writable} onClick={() => onDialog({ type: 'import', folder: path })}>
               从链接导入
@@ -1060,7 +1153,7 @@ function FolderPane({ path, listing, me, onLoad, onOpen, onDialog, onDropFiles }
         ) : null}
       </div>
       {dragging ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-violet-400 text-sm text-violet-600">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-amber-400 text-sm text-amber-700">
           松开上传到 {path}
         </div>
       ) : null}
@@ -1118,9 +1211,19 @@ function AttachmentPane({ api, path, me, pdfInline, onOpenPath, onDialog, onErro
     else if (file.kind === 'video') body = url ? <video src={url} controls className="mx-auto max-h-[70vh] max-w-full" /> : body;
     else if (file.kind === 'audio') body = url ? <audio src={url} controls className="w-full" /> : body;
     else if (file.kind === 'pdf' && pdfInline) body = url ? <iframe src={url} title={file.name} className="h-[70vh] w-full rounded border" /> : body;
+    else if (info.document && typeof info.content === 'string')
+      body = (
+        <div className="mx-auto max-w-3xl">
+          <p className="mb-3 text-xs text-slate-400">
+            从文件提取的文字{info.document.pages ? ` · 共 ${info.document.pages} 页` : ''}
+            {info.nextOffset || info.document.truncated ? ' · 这里只显示前面部分' : ''}，搜索和 AI 都能读到；图片和版式请下载原文件看
+          </p>
+          <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-700">{info.content}</div>
+        </div>
+      );
     else if (typeof info.content === 'string')
       body = <pre className="whitespace-pre-wrap break-all font-mono text-xs text-slate-700">{info.content}</pre>;
-    else body = <p className="text-xs text-slate-500">这类文件不能在线预览，请下载后打开。</p>;
+    else body = <p className="text-xs text-slate-500">这类文件不能在线预览，请下载后打开。{info.document?.message ? `（${info.document.message}，AI 也读不到内容）` : ''}</p>;
   }
 
   return (
@@ -1214,6 +1317,74 @@ function FileFacts({ file, me, onDialog, extra = null }) {
 }
 
 /**
+ * @description 这篇笔记引用的知识(图文、视频、网页、知识、作品)：按出现顺序列出卡片标题、类型、状态与归属人，点了弹出引用的完整内容，
+ *   定位按钮跳到引用在正文里的位置，网页可以直接打开原网页
+ * @keyword-cn 笔记引用列表
+ * @keyword-en note-references-list
+ */
+function ReferenceList({ refs, cards, onOpen, onJump, onAdd }) {
+  return (
+    <section className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <h4 className="font-semibold text-slate-500">引用的知识（{refs.length}）</h4>
+        {onAdd ? (
+          <button type="button" className={btn.link} onClick={onAdd}>
+            + 引用
+          </button>
+        ) : null}
+      </div>
+      {refs.length ? (
+        refs.map((ref) => {
+          const card = cards[ref];
+          const Icon = refTypeIcon(ref.split('/')[0]);
+          const url = card?.url || card?.link;
+          return (
+            <div key={ref} className="rounded-lg border border-slate-100 px-2 py-1.5 hover:border-slate-200">
+              <div className="flex items-start gap-1">
+                <button type="button" onClick={() => onOpen(ref)} className="flex min-w-0 flex-1 items-start gap-1.5 text-left" title="看引用的内容">
+                  <Icon size={13} aria-hidden="true" className="mt-0.5 shrink-0 text-slate-400" />
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate ${card && !card.found ? 'text-rose-500' : 'text-slate-700'}`}>
+                      {card ? (card.found ? card.title || ref : `${ref}（不存在或已删除）`) : ref}
+                    </span>
+                    {card?.found ? (
+                      <span className="block truncate text-[11px] text-slate-400">
+                        {[card.label, card.status, card.owner].filter(Boolean).join(' · ')}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJump(ref)}
+                  className="mt-0.5 shrink-0 rounded p-0.5 text-slate-300 hover:bg-slate-100 hover:text-slate-600"
+                  title="定位到笔记里"
+                  aria-label="定位到笔记里"
+                >
+                  <LocateFixed size={12} />
+                </button>
+              </div>
+              {/^https?:\/\//i.test(url || '') && ref.startsWith('link/') ? (
+                <button
+                  type="button"
+                  className="ml-5 mt-0.5 block max-w-full truncate text-[11px] text-amber-700 hover:underline"
+                  title={url}
+                  onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
+                >
+                  打开原网页 ↗
+                </button>
+              ) : null}
+            </div>
+          );
+        })
+      ) : (
+        <p className="text-slate-400">还没有引用。编辑时点工具栏「引用知识」插入文章库图文、视频、引用知识或外网网页。</p>
+      )}
+    </section>
+  );
+}
+
+/**
  * @description 反链列表
  * @keyword-cn 反链列表
  * @keyword-en backlinks-list
@@ -1228,7 +1399,7 @@ function Backlinks({ items = [], onOpenPath, embedHint = false }) {
             type="button"
             key={item.path}
             onClick={() => onOpenPath(item.path)}
-            className="block w-full rounded-md border border-slate-100 px-2 py-1.5 text-left hover:border-violet-200 hover:bg-violet-50"
+            className="block w-full rounded-md border border-slate-100 px-2 py-1.5 text-left hover:border-amber-200 hover:bg-amber-50"
           >
             <span className="block truncate font-medium text-slate-700">
               <FileText size={13} aria-hidden="true" className="mr-1 inline-block align-[-0.15em] text-slate-400" />
@@ -1279,6 +1450,9 @@ const NotePane = React.forwardRef(function NotePane(
   const [uploading, setUploading] = useState(0);
   const [panel, setPanel] = useState('links');
   const [history, setHistory] = useState(null);
+  const [picking, setPicking] = useState(false);
+  // 正在看的引用(`类型/ID`)：点笔记里的引用卡片、右栏「引用」时弹出内容
+  const [viewingRef, setViewingRef] = useState(null);
   const draftRef = useRef('');
   const savedRef = useRef('');
   const versionRef = useRef(0);
@@ -1423,10 +1597,11 @@ const NotePane = React.forwardRef(function NotePane(
     return map;
   }, [outgoing]);
 
-  // 阅读模式把 ![[data:类型/ID]] 换成业务数据卡片：笔记里出现的引用各取一次(每次打开笔记重新取，表现数据是最新的)
+  // 把 ![[data:类型/ID]] 换成引用卡片(图文、视频、网页、作品)：笔记里出现的引用各取一次(每次打开笔记重新取，表现数据是最新的)；
+  // 源码模式也取，右栏「引用」要用
   const [dataCards, setDataCards] = useState({});
   const requestedRefs = useRef(new Set());
-  const dataRefs = useMemo(() => (effectiveMode !== 'source' ? dataRefsOf(draft) : []), [effectiveMode, draft]);
+  const dataRefs = useMemo(() => dataRefsOf(draft), [draft]);
   useEffect(() => {
     const missing = dataRefs.filter((ref) => !requestedRefs.current.has(ref));
     if (!missing.length || !api.dataCards) return;
@@ -1481,7 +1656,8 @@ const NotePane = React.forwardRef(function NotePane(
         return;
       }
       if (target.startsWith('data:')) {
-        onNotice('业务数据引用：下一阶段会在这里显示实时数据');
+        // 引用：弹出引用的内容(全文、配图、成片、原网页)
+        setViewingRef(target.slice(5));
         return;
       }
       await saveNow();
@@ -1490,7 +1666,7 @@ const NotePane = React.forwardRef(function NotePane(
       const created = await onCreateNote(folder, title, { quiet: Boolean(me.home && folder !== me.home) });
       if (!created && me.home && folder !== me.home) await onCreateNote(me.home, title);
     },
-    [linkMap, onOpenPath, onNotice, saveNow, onCreateNote, path, me.home],
+    [linkMap, onOpenPath, saveNow, onCreateNote, path, me.home],
   );
 
   /** @description 粘贴 / 拖入的文件上传到笔记旁的「附件」文件夹，返回要插入的链接文字。 */
@@ -1547,16 +1723,44 @@ const NotePane = React.forwardRef(function NotePane(
     }
   };
 
-  /** @description 阅读模式里点链接、嵌入、标签。 */
+  /** @description 阅读模式里点链接、嵌入、标签、引用卡片(弹出引用的内容；卡片里的成片照常播放)。 */
   const onReadClick = (event) => {
+    if (event.target.closest?.('video,audio')) return;
     const el = event.target.closest?.('[data-note-open],[data-note-create],[data-tag],[data-open-url]');
-    if (!el) return;
+    if (!el) {
+      const refEl = event.target.closest?.('[data-ref]');
+      if (refEl?.dataset.ref) setViewingRef(refEl.dataset.ref);
+      return;
+    }
     event.preventDefault();
     if (el.dataset.openUrl) {
       if (/^https?:\/\//i.test(el.dataset.openUrl)) window.open(el.dataset.openUrl, '_blank', 'noopener,noreferrer');
     } else if (el.dataset.noteOpen) onOpenPath(el.dataset.noteOpen);
     else if (el.dataset.noteCreate) void followLink(el.dataset.noteCreate);
     else if (el.dataset.tag) onTag(el.dataset.tag);
+  };
+
+  /** @description 引用弹窗选好后插到光标处；抓取的网页已带卡片，直接放进缓存不再请求。 */
+  const insertReferences = (picked) => {
+    setPicking(false);
+    for (const item of picked)
+      if (item.card) {
+        requestedRefs.current.add(item.ref);
+        setDataCards((current) => ({ ...current, [item.ref]: item.card }));
+      }
+    if (!editorRef.current?.insertEmbeds(picked.map((item) => `data:${item.ref}`)))
+      onError('没插进去：请切到编辑模式后再引用');
+  };
+
+  /** @description 跳到某条引用在正文里的位置。 */
+  const jumpToRef = (ref) => {
+    if (effectiveMode !== 'read') {
+      const index = draft.split('\n').findIndex((line) => line.includes(`data:${ref}`));
+      if (index >= 0) editorRef.current?.scrollToLine(index + 1);
+      return;
+    }
+    const escaped = globalThis.CSS?.escape ? CSS.escape(ref) : ref.replace(/["\\]/g, '\\$&');
+    readRef.current?.querySelector(`[data-ref="${escaped}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   /** @description 大纲跳转。 */
@@ -1588,7 +1792,6 @@ const NotePane = React.forwardRef(function NotePane(
   const propEntries = Object.entries(props);
   const unresolvedOut = outgoing.filter((link) => !link.path && !link.dataRef);
   const resolvedOut = outgoing.filter((link) => link.path);
-  const dataOut = outgoing.filter((link) => link.dataRef);
 
   return (
     <>
@@ -1601,7 +1804,7 @@ const NotePane = React.forwardRef(function NotePane(
             <span className={`text-[11px] ${saveState === 'error' || saveState === 'conflict' ? 'text-rose-600' : 'text-slate-400'}`}>
               {writable ? statusText : `版本 ${versionRef.current} · ${file.owner || '团队'} · ${formatTime(file.updatedAt)}`}
             </span>
-            {uploading > 0 ? <span className="text-[11px] text-violet-600">正在上传 {uploading} 个附件…</span> : null}
+            {uploading > 0 ? <span className="text-[11px] text-amber-700">正在上传 {uploading} 个附件…</span> : null}
             <div className="ml-auto flex items-center gap-1.5">
               {writable ? (
                 <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs">
@@ -1615,7 +1818,7 @@ const NotePane = React.forwardRef(function NotePane(
                       key={value}
                       title={hint}
                       onClick={() => switchMode(value)}
-                      className={`rounded-md px-2.5 py-1 ${effectiveMode === value ? 'bg-white font-medium text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                      className={`rounded-md px-2.5 py-1 ${effectiveMode === value ? 'bg-white font-medium text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
                     >
                       {label}
                     </button>
@@ -1636,7 +1839,7 @@ const NotePane = React.forwardRef(function NotePane(
           </div>
         </div>
         {saveState === 'conflict' ? (
-          <div className="flex flex-wrap items-center gap-2 bg-amber-50 px-5 py-2 text-xs text-amber-800">
+          <div className="flex flex-wrap items-center gap-2 bg-orange-50 px-5 py-2 text-xs text-orange-800">
             <span className="flex-1">这篇笔记刚被别人（或 AI）改过，你的修改还没保存。</span>
             <button
               type="button"
@@ -1696,6 +1899,8 @@ const NotePane = React.forwardRef(function NotePane(
               suggest={suggest}
               onUploadFiles={uploadFiles}
               onOpenLink={(target) => void followLink(target)}
+              onReference={writable && api.searchRefs ? () => setPicking(true) : undefined}
+              onOpenRef={setViewingRef}
             />
           ) : (
             <div className="h-full overflow-auto">
@@ -1714,6 +1919,7 @@ const NotePane = React.forwardRef(function NotePane(
         <div className="flex border-b border-slate-100 px-2 pt-2">
           {[
             ['links', `链接 ${note.backlinks?.length || 0}`],
+            ['refs', `引用 ${dataRefs.length}`],
             ['outline', '大纲'],
             ['props', '属性'],
             ['history', '历史'],
@@ -1722,7 +1928,7 @@ const NotePane = React.forwardRef(function NotePane(
               type="button"
               key={value}
               onClick={() => setPanel(value)}
-              className={`-mb-px border-b-2 px-2.5 py-1.5 ${panel === value ? 'border-violet-600 text-violet-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+              className={`-mb-px border-b-2 px-2.5 py-1.5 ${panel === value ? 'border-amber-600 text-amber-700' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
             >
               {label}
             </button>
@@ -1764,7 +1970,7 @@ const NotePane = React.forwardRef(function NotePane(
                       key={`${link.target}-${index}`}
                       disabled={!writable && !me.home}
                       onClick={() => void followLink(link.target)}
-                      className="block w-full truncate rounded px-1.5 py-1 text-left text-violet-500 hover:bg-violet-50"
+                      className="block w-full truncate rounded px-1.5 py-1 text-left text-amber-600 hover:bg-amber-50"
                       title="点击新建这篇笔记"
                     >
                       <Plus size={12} aria-hidden="true" className="mr-1 inline-block align-[-0.15em]" />
@@ -1773,17 +1979,16 @@ const NotePane = React.forwardRef(function NotePane(
                   ))}
                 </section>
               ) : null}
-              {dataOut.length ? (
-                <section className="space-y-1">
-                  <h4 className="font-semibold text-slate-500">引用的业务数据（{dataOut.length}）</h4>
-                  {dataOut.map((link, index) => (
-                    <p key={`${link.target}-${index}`} className="truncate px-1.5 text-emerald-700">
-                      📊 {link.target}
-                    </p>
-                  ))}
-                </section>
-              ) : null}
             </>
+          ) : null}
+          {panel === 'refs' ? (
+            <ReferenceList
+              refs={dataRefs}
+              cards={dataCards}
+              onOpen={setViewingRef}
+              onJump={jumpToRef}
+              onAdd={writable && effectiveMode !== 'read' && api.searchRefs ? () => setPicking(true) : undefined}
+            />
           ) : null}
           {panel === 'outline' ? (
             outline.length ? (
@@ -1863,12 +2068,12 @@ const NotePane = React.forwardRef(function NotePane(
                     await saveNow();
                     onDialog({ type: 'history', path, version: item.version });
                   }}
-                  className="block w-full rounded-md border border-slate-100 px-2 py-1.5 text-left hover:border-violet-200 hover:bg-violet-50"
+                  className="block w-full rounded-md border border-slate-100 px-2 py-1.5 text-left hover:border-amber-200 hover:bg-amber-50"
                 >
                   <span className="flex items-center gap-1.5">
                     <span className="font-medium text-slate-700">版本 {item.version}</span>
                     <span className="text-slate-400">{REASON_LABEL[item.reason] || item.reason}</span>
-                    {item.version === versionRef.current ? <span className="rounded bg-violet-100 px-1 text-[10px] text-violet-700">当前</span> : null}
+                    {item.version === versionRef.current ? <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-700">当前</span> : null}
                   </span>
                   <span className="block text-[11px] text-slate-400">
                     {item.actor} · {CHANNEL_LABEL[item.channel] || item.channel} · {formatTime(item.createdAt)}
@@ -1879,6 +2084,19 @@ const NotePane = React.forwardRef(function NotePane(
           ) : null}
         </div>
       </aside>
+      {picking ? <ReferencePicker api={api} onClose={() => setPicking(false)} onPick={insertReferences} /> : null}
+      {viewingRef ? (
+        <ReferenceViewer
+          api={api}
+          refId={viewingRef}
+          initialCard={dataCards[viewingRef]}
+          onClose={() => setViewingRef(null)}
+          onLocate={(ref) => {
+            setViewingRef(null);
+            jumpToRef(ref);
+          }}
+        />
+      ) : null}
     </>
   );
 });
@@ -1982,7 +2200,7 @@ function HistoryDialog({ api, path, initialVersion, onClose, onRestored }) {
               type="button"
               key={item.version}
               onClick={() => setVersion(item.version)}
-              className={`block w-full rounded-md px-2 py-1.5 text-left ${version === item.version ? 'bg-violet-100 text-violet-900' : 'hover:bg-slate-50'}`}
+              className={`block w-full rounded-md px-2 py-1.5 text-left ${version === item.version ? 'bg-amber-100 text-amber-900' : 'hover:bg-slate-50'}`}
             >
               <span className="font-medium">版本 {item.version}</span>
               <span className="ml-1.5 text-slate-400">{REASON_LABEL[item.reason] || item.reason}</span>

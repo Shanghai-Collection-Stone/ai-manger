@@ -1,0 +1,26 @@
+{
+  "name": "上下模板",
+  "description": "视频铺满画面宽度放在正中间，上方是店名和醒目大标题，下方是一行卖点，背景是视频自己的模糊压暗画面，标题和卖点会动，干净直接",
+  "suits": ["探店", "带货", "团购", "美食", "亲子", "活动", "通用"],
+  "scriptHint": "标题直接说看点，两行、每行 4～6 个字；小字写这段最值得去的一个卖点，像货架标签一样短",
+  "order": 1,
+  "base": "film",
+  "tone": "light",
+  "pageOnly": true,
+  "transition": { "type": "fade", "duration": 0.4 },
+  "colors": { "night": "#14110F", "cream": "#FFF8EC" },
+  "background": { "color": "night", "photo": { "blur": 60, "brightness": 0.42, "live": true } },
+  "window": { "side": 0, "gap": 40, "bottom": 1416, "fit": "fit", "minRatio": 0.75, "maxRatio": 1.78, "center": true, "reveal": false },
+  "title": { "font": "bold", "max": 124, "top": 186, "step": 142, "side": 64, "align": "center", "fill": "white", "spacing": 0.02, "hug": true, "motion": "cascade" },
+  "page": [
+    { "kind": "text", "text": "{brand}", "font": "medium", "size": 32, "color": "cream", "alpha": 0.85, "spacing": 0.16, "maxWidth": 900,
+      "at": "title-above", "dy": -26, "delay": 0 },
+    { "kind": "sticker", "text": "{caption}", "font": "bold", "size": 44, "color": "ink", "fill": "accent-pop", "radius": 14, "maxWidth": 920,
+      "at": "window-bottom-center", "align": "top-center", "dy": 36, "delay": 0.65, "enter": "rise", "motion": "pop" }
+  ],
+  "decorations": [],
+  "tag": { "kind": "sticker", "text": "{label}", "font": "bold", "size": 32, "color": "ink", "fill": "accent-pop", "radius": 14,
+    "at": "canvas-top-left", "dx": 64, "dy": 150 },
+  "presenter": { "kind": "sticker", "font": "bold", "size": 34, "color": "ink", "fill": "accent-pop", "radius": 14 },
+  "label": { "kind": "sticker", "text": "{label}", "font": "bold", "size": 26, "color": "ink", "fill": "accent-pop", "radius": 10 }
+}

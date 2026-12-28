@@ -306,14 +306,15 @@ function parse<T>(schema: ZodType<T>, value: unknown): T {
 }
 
 /**
- * @description 团队记忆(原团队网盘) REST 接口，给网页后台、独立页与桌面端「团队记忆」界面用。后台 JWT + CASL(subject `Netdisk`)；
+ * @description Amber(原团队记忆、团队网盘) REST 接口，给网页后台、独立页与桌面端「Amber」界面用。后台 JWT + CASL(subject `Netdisk`)；
  *   身份即登录用户(个人目录以外是团队区域全员可写；他人个人目录里没设为团队的只读)；平台超管必须用 `tenantId` 指定租户。
  *   笔记接口：保存(带 baseVersion)、局部修改、追加、版本历史与恢复、相关笔记、`[[` 补全、未建笔记、共享范围。
  *   租户管理员额外有标签合并/删除、成员用量统计与容量设置。
+ *   前缀 `api/v2/amber`；旧前缀 `api/v2/drive` 留给已发出的桌面端(0.4.2 及之前，板块 ID 还是 ai-drive)，同一套处理。
  * @keyword-en drive controller
  * @keyword-cn 团队网盘控制器
  */
-@Controller('api/v2/drive')
+@Controller(['api/v2/amber', 'api/v2/drive'])
 @UseGuards(AdminAuthGuard, AdminPoliciesGuard)
 export class DriveController {
   constructor(

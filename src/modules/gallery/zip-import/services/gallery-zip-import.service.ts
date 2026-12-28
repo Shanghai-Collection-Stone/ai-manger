@@ -568,6 +568,7 @@ export class GalleryZipImportService implements OnModuleInit, OnModuleDestroy {
             scope: job.scope,
             tenantId: job.tenantId,
             groupId: job.groupId,
+            source: 'upload',
             originalName: basename(entryName) || fileName,
             fileName,
             url: `/static/uploads/${fileName}`,

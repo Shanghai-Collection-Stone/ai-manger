@@ -72,10 +72,10 @@ export interface MemoryLlmInput {
 }
 
 /**
- * @description 团队记忆的模型调用（AI 归类、分类维护、偏好总结共用）：用 `xhs-article` 工作流的 `think` 节点模型，
+ * @description Amber 的模型调用（AI 归类、分类维护、偏好总结共用）：用 `xhs-article` 工作流的 `think` 节点模型，
  *   关闭思考、强制函数调用一次交付（解析不到时兼容 JSON 正文），走流式计费（付费 provider 没配 fixedTokensPerCall 时
  *   非流式调用会被计费拦下）；`billingContext` 只带租户不带人，费用记在租户额度上。
- * @keyword-cn 团队记忆模型调用
+ * @keyword-cn Amber 模型调用
  * @keyword-en memory-llm
  */
 @Injectable()

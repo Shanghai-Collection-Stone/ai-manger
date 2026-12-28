@@ -3,7 +3,7 @@ import { buildDriveUsageGuide } from '../Drive/drivePrompt.js';
 export { buildDriveUsageGuide };
 
 /**
- * @description 生成可交给 Muse、WorkBuddy、GPT、Claude 等 Agent 的 MCP 接入提示词，包含协议、两种鉴权方式（请求头 / 链接带密钥）、授权工具说明、团队记忆使用规范和失败排查。
+ * @description 生成可交给 Muse、WorkBuddy、GPT、Claude 等 Agent 的 MCP 接入提示词，包含协议、两种鉴权方式（请求头 / 链接带密钥）、授权工具说明、Amber 使用规范和失败排查。
  * @keyword-cn MCP接入提示词, 工具说明
  * @keyword-en mcp-connection-prompt, tool-description
  */
@@ -16,7 +16,7 @@ export function buildTenantMcpPrompt({
 }) {
   const authorization = `Bearer ${secret || '<YOUR_MCP_KEY>'}`;
   const urlWithKey = `${url}?key=${secret || '<YOUR_MCP_KEY>'}`;
-  const hasDrive = permissions.some((name) => name.startsWith('memory_'));
+  const hasDrive = permissions.some((name) => name.startsWith('amber_'));
   const allowedTools = permissions.map((name) => {
     const tool = tools.find((item) => item.name === name);
     return `- ${name}${tool?.title ? `（${tool.title}）` : ''}：${tool?.description || '具体用途和参数以 tools/list 返回的 description、inputSchema 为准。'}`;

@@ -95,7 +95,7 @@ export const TENANT_MCP_TOOLS = {
   image_upload: {
     title: '图片上传',
     description:
-      '上传 base64 图片到本租户图库，支持 JPEG、PNG、WebP，最多 10 MiB。base64 不含 data URI 前缀。',
+      '上传 base64 图片到本租户图库，支持 JPEG、PNG、WebP，最多 10 MiB。base64 不含 data URI 前缀。上传时可传 tags 标签名数组；返回的图片 id 可用于 image_update_tags。',
     schema: z
       .object({
         base64: z.string().min(4).max(13981016),
@@ -104,6 +104,26 @@ export const TENANT_MCP_TOOLS = {
         description: z.string().max(2000).optional(),
       })
       .strict(),
+  },
+  /** @keyword-cn 图库图片标签
+   * @keyword-en mcp-image-tag-update
+   */
+  image_update_tags: {
+    title: '修改图库图片标签',
+    description:
+      '用 image_upload 或 gallery_search 返回的图片 id 修改本租户图库中的一张图片。传 addTags 添加标签，传 removeTags 移除标签，至少传一项，返回更新后的图片和标签。',
+    schema: z
+      .object({
+        imageId: id,
+        addTags: z.array(text).min(1).max(32).optional(),
+        removeTags: z.array(text).min(1).max(32).optional(),
+      })
+      .strict()
+      .refine(
+        ({ addTags, removeTags }) =>
+          addTags !== undefined || removeTags !== undefined,
+        { message: '至少传入 addTags 或 removeTags' },
+      ),
   },
   library_list: {
     title: '文章库列表',
@@ -532,16 +552,16 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_overview: {
-    title: '团队记忆总览',
+  amber_overview: {
+    title: 'Amber 总览',
     description:
       '先调用这个：返回我是谁、我的个人目录、我能写哪些地方（个人目录以外是团队区域，成员设为团队的目录也可写）、成员目录、笔记写法和推荐用法。',
     schema: z.object({}).strict(),
   },
-  memory_tags: {
+  amber_tags: {
     title: '记忆标签列表',
     description:
-      '列出团队共享的标签（名称、用途说明、别名、使用数），按使用数排序。写笔记时在属性 tags 或正文 #标签 里优先复用这些名字（没见过的会自动建立）；也可以拿来给 memory_search 筛选。path / owner 只统计某个目录或某位成员，query 按名称、别名或说明过滤。',
+      '列出团队共享的标签（名称、用途说明、别名、使用数），按使用数排序。写笔记时在属性 tags 或正文 #标签 里优先复用这些名字（没见过的会自动建立）；也可以拿来给 amber_search 筛选。path / owner 只统计某个目录或某位成员，query 按名称、别名或说明过滤。',
     schema: z
       .object({
         path: drivePath.optional(),
@@ -550,10 +570,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_search: {
+  amber_search: {
     title: '检索记忆',
     description:
-      '检索笔记与附件，只返回元数据（路径、标题、类型、标签、摘要、所属成员、版本）和关键词命中片段 snippet，不返回正文。keyword 搜文件名、摘要与笔记全文；tags 按标签（match=all 全部命中，any 命中任一）；types 按笔记属性 type（如 作品、偏好、分类）；可叠加 path（目录前缀）、owner（成员名，「我」表示自己）、kinds（文件类别）与更新时间。拿到结果后用 memory_read 读全文。',
+      '检索笔记与附件，只返回元数据（路径、标题、类型、标签、摘要、所属成员、版本）和关键词命中片段 snippet，不返回正文。keyword 搜文件名、摘要与笔记全文；tags 按标签（match=all 全部命中，any 命中任一）；types 按笔记属性 type（如 作品、偏好、分类）；可叠加 path（目录前缀）、owner（成员名，「我」表示自己）、kinds（文件类别）与更新时间。拿到结果后用 amber_read 读全文。',
     schema: z
       .object({
         keyword: z.string().trim().min(1).max(100).optional(),
@@ -574,10 +594,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_list: {
+  amber_list: {
     title: '列出记忆目录',
     description:
-      '列出目录内容（文件夹在前），默认只列直接子项，depth 最大 3。根目录 / 下有「成员」目录（每位成员一个个人目录），其余目录是团队区域。按主题找内容请先用 memory_search。',
+      '列出目录内容（文件夹在前），默认只列直接子项，depth 最大 3。根目录 / 下有「成员」目录（每位成员一个个人目录），其余目录是团队区域。按主题找内容请先用 amber_search。',
     schema: z
       .object({
         path: drivePath.default('/'),
@@ -587,10 +607,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_read: {
+  amber_read: {
     title: '读取笔记或附件',
     description:
-      '读笔记：返回正文（按字符分段，nextOffset 不为空时继续读）、属性、版本号 version、出链 outgoing（[[链接]] 指向哪里，exists=false 是还没写的笔记）与反链 backlinks（哪些笔记链接到它）。读附件：图片返回缩略图可直接看，PDF、视频等返回 15 分钟有效的下载链接，并附引用它的笔记。笔记路径可以省略 .md。',
+      '读笔记：返回正文（按字符分段，nextOffset 不为空时继续读）、属性、版本号 version、出链 outgoing（[[链接]] 指向哪里，exists=false 是还没写的笔记）与反链 backlinks（哪些笔记链接到它）；正文里有 ![[data:…]] 引用（图文、视频、网页、知识、作品）时附 references（每条的标题、来源、简介），要全文用 amber_data。读附件：图片返回缩略图可直接看，PDF、Word（docx）、PPT（pptx）、Excel（xlsx）返回提取出的文字（同样分段，document 写明页数；扫描件没有文字）和下载链接，视频等返回 15 分钟有效的下载链接，并附引用它的笔记。笔记路径可以省略 .md。',
     schema: z
       .object({
         path: drivePath,
@@ -599,10 +619,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_context: {
+  amber_context: {
     title: '相关记忆',
     description:
-      '顺着链接找相关记忆：从一篇笔记（或附件）出发，沿出链和反链走 1–2 步（depth），返回相关笔记的路径、标题、摘要、标签与关系（links-to=这篇链接到它，linked-from=它链接到这篇），以及这篇里还没写的链接目标。需要细节再 memory_read。',
+      '顺着链接找相关记忆：从一篇笔记（或附件）出发，沿出链和反链走 1–2 步（depth），返回相关笔记的路径、标题、摘要、标签与关系（links-to=这篇链接到它，linked-from=它链接到这篇），以及这篇里还没写的链接目标。需要细节再 amber_read。',
     schema: z
       .object({
         path: drivePath,
@@ -611,10 +631,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_data: {
-    title: '读业务数据',
+  amber_data: {
+    title: '读引用的内容',
     description:
-      '读笔记里 ![[data:类型/ID]] 引用的业务数据（本租户的，一次最多 30 个）：douyin-topic/脚本ID（抖音脚本：标题、归属人、状态、脚本开头、成片、发布链接与最新播放点赞等数据）、douyin-work/作品ID（抖音发布作品）、xhs-topic/子选题ID（小红书选题：文章开头、发布链接与浏览点赞等数据）、article/文章ID（文章库文章）、video/视频ID（视频库视频）。作品笔记（type: work）开头都有这样的引用，复盘作品表现、写分类总结时用它拿最新数据；related 是关联的其他引用（脚本的成片、作品的脚本），可以接着读。',
+      '读笔记里 ![[data:类型/ID]] 引用的内容（本空间的，一次最多 30 个），带全文 content（最多 8000 字）：article/文章ID（文章库图文：标题、正文、封面、发布后的笔记数据）、video/视频ID（视频库视频：名称、备注、成片地址）、douyin-work/作品ID（抖音发布作品：标题、文案、成片、播放点赞等数据）、douyin-topic/脚本ID（抖音脚本：脚本全文、成片、发布链接与数据）、xhs-topic/子选题ID（小红书选题：文章正文、发布链接与浏览点赞等数据）、link/链接ID（外网网页：标题、站点、简介与抓下来的正文，url 是原网页）、knowledge/知识ID（引用知识：名称与知识内容）。笔记引用的图文、视频、网页、知识就是写笔记的人想让你参考的知识，回答或写作前先读；作品笔记（type: work）开头的引用用来复盘最新数据；related 是关联的其他引用（脚本的成片、作品的脚本），可以接着读。',
     schema: z
       .object({
         refs: z
@@ -622,15 +642,39 @@ export const TENANT_MCP_TOOLS = {
           .min(1)
           .max(30)
           .describe(
-            '数据引用，如 ["douyin-topic/12", "xhs-topic/8"]，可带 data: 前缀',
+            '数据引用，如 ["article/5", "link/665f…", "douyin-topic/12"]，可带 data: 前缀',
           ),
       })
       .strict(),
   },
-  memory_write: {
+  amber_ref_search: {
+    title: '找可引用的图文、视频、网页、知识',
+    description:
+      '在本空间的业务数据里找可以引用进笔记的知识：kind=article 图文（文章库文章）、video 视频（视频库视频与抖音发布作品）、link 网页（以前抓过的外网链接）、knowledge 知识（引用知识里的条目：门店信息、产品卖点、价格活动规则等）。keyword 搜标题（图文、网页和知识也搜正文），按更新时间从新到旧。每条返回 ref 和 embed（直接写进笔记的 ![[data:…]]），想看全文用 amber_data。新的外网链接用 amber_ref_link 抓。',
+    schema: z
+      .object({
+        kind: z.enum(['article', 'video', 'link', 'knowledge']),
+        keyword: z.string().trim().min(1).max(100).optional(),
+        limit: z.number().int().min(1).max(30).default(10),
+        offset: z.number().int().min(0).max(10000).default(0),
+      })
+      .strict(),
+  },
+  amber_ref_link: {
+    title: '引用外网链接',
+    description:
+      '把一个外网链接（http/https 网页、文章、视频页、图片或视频直链）抓下来存成引用：服务端抓取标题、站点、简介、封面与正文（网页以后打不开内容也还在），返回 ref、embed（写进笔记的 ![[data:link/ID]]）与卡片（带正文 content）。同一地址 6 小时内再抓直接复用，refresh=true 强制重抓。对方网站拒绝抓取时也会存一条（只有地址，card.status=抓取失败）。不能抓内网地址。抓完记得用 amber_edit / amber_append 把 embed 写进笔记，否则笔记里看不到。',
+    schema: z
+      .object({
+        url: z.string().trim().url().max(2000),
+        refresh: z.boolean().default(false),
+      })
+      .strict(),
+  },
+  amber_write: {
     title: '写笔记',
     description:
-      '新建一篇 markdown 笔记（UTF-8，最多 1MB；路径没写 .md 会自动补上，缺失的上级目录自动创建）。写法同 Obsidian：用 [[笔记名]] 链接其他笔记，![[文件名]] 嵌入附件，开头可写 --- 包起来的 YAML 属性（type、tags、aliases、summary 等），正文 #标签 也会识别。已存在时默认报错：改一段用 memory_edit，追加用 memory_append；确实要整篇覆盖，先 memory_read 再带 baseVersion=当前版本；conflict="rename" 另存为新名字。个人的写到自己的个人目录，团队共享的写到个人目录以外。',
+      '新建一篇 markdown 笔记（UTF-8，最多 1MB；路径没写 .md 会自动补上，缺失的上级目录自动创建）。写法同 Obsidian：用 [[笔记名]] 链接其他笔记，![[文件名]] 嵌入附件，开头可写 --- 包起来的 YAML 属性（type、tags、aliases、summary 等），正文 #标签 也会识别。已存在时默认报错：改一段用 amber_edit，追加用 amber_append；确实要整篇覆盖，先 amber_read 再带 baseVersion=当前版本；conflict="rename" 另存为新名字。个人的写到自己的个人目录，团队共享的写到个人目录以外。',
     schema: z
       .object({
         path: drivePath,
@@ -640,7 +684,7 @@ export const TENANT_MCP_TOOLS = {
           .int()
           .min(0)
           .optional()
-          .describe('整篇覆盖已有笔记时必填：memory_read 返回的 note.version'),
+          .describe('整篇覆盖已有笔记时必填：amber_read 返回的 note.version'),
         conflict: z
           .enum(['error', 'rename'])
           .default('error')
@@ -650,7 +694,7 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_edit: {
+  amber_edit: {
     title: '局部修改笔记',
     description:
       '按顺序把每处 oldText 替换成 newText，oldText 必须在笔记里恰好出现一次（原样复制，含空格和换行；不唯一时多带些上下文）。比整篇覆盖安全：不会冲掉别人同时写的其他段落。带 baseVersion 时版本对不上会报冲突。',
@@ -672,7 +716,7 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_append: {
+  amber_append: {
     title: '追加到笔记',
     description:
       '把 text 追加到笔记里：给了 heading 就追加到这个标题那一节的末尾（没有这个标题就在文末新建二级标题），不给就追加到文末。笔记不存在时默认新建（createIfMissing=false 则报错）。适合记日志、补充结论；并发追加会自动重试，不会互相覆盖。',
@@ -694,7 +738,7 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_history: {
+  amber_history: {
     title: '笔记版本历史',
     description:
       '每次写入都会留一个版本。不传 version 列出版本（版本号、原因、谁、渠道、时间）；传 version 返回那个版本的正文。笔记被删除后 30 天内仍能按原路径查到删除前的版本。',
@@ -707,15 +751,15 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_restore: {
+  amber_restore: {
     title: '恢复笔记版本',
     description:
-      '把笔记恢复成某个版本的内容（作为新版本写入，原有版本都保留）；笔记已被删除时在原路径重建。先用 memory_history 找到版本号。',
+      '把笔记恢复成某个版本的内容（作为新版本写入，原有版本都保留）；笔记已被删除时在原路径重建。先用 amber_history 找到版本号。',
     schema: z
       .object({ path: drivePath, version: z.number().int().min(1) })
       .strict(),
   },
-  memory_move: {
+  amber_move: {
     title: '移动或改名',
     description:
       '把笔记、附件或文件夹移动/改名到 to（新的完整路径），文件夹连同内容一起移动。其他笔记里指向它的 [[旧名]] 和 [[路径/旧名]] 会自动改成新名字。目标已存在默认报错，conflict="rename" 自动改名。',
@@ -727,20 +771,20 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_delete: {
+  amber_delete: {
     title: '删除',
     description:
-      '删除笔记、附件或文件夹，非空文件夹需要 recursive=true。指向它的链接会变回「还没写」。笔记 30 天内可用 memory_restore 按原路径恢复；附件删除后不能恢复。个人目录本身不能删。',
+      '删除笔记、附件或文件夹，非空文件夹需要 recursive=true。指向它的链接会变回「还没写」。笔记 30 天内可用 amber_restore 按原路径恢复；附件删除后不能恢复。个人目录本身不能删。',
     schema: z
       .object({ path: drivePath, recursive: z.boolean().default(false) })
       .strict(),
   },
-  memory_mkdir: {
+  amber_mkdir: {
     title: '新建目录',
     description: '新建目录（缺失的上级目录一并创建），已存在时直接返回。',
     schema: z.object({ path: drivePath }).strict(),
   },
-  memory_set_access: {
+  amber_set_access: {
     title: '设置共享范围',
     description:
       '个人目录里的目录或笔记：access="team" 设为团队，全体成员可写（子孙一并生效）；access="personal" 设回个人，只有主人可写。只有主人或管理员可以设置；个人目录以外本来就是团队区域。',
@@ -748,24 +792,24 @@ export const TENANT_MCP_TOOLS = {
       .object({ path: drivePath, access: z.enum(['team', 'personal']) })
       .strict(),
   },
-  memory_update_meta: {
+  amber_update_meta: {
     title: '修改标签与摘要',
     description:
-      '批量给笔记或附件加标签（addTags）、去标签（removeTags）或整体替换（setTags，不能与前两者同用），最多 100 个；summary 只能在修改单个文件时传。笔记改的是属性里的 tags / summary（正文 #标签 不动），会留版本。',
+      '按 paths 修改最多 100 个笔记或附件（包括图片）。addTags 添加，removeTags 移除，setTags 整体替换（传 [] 清空，不能与前两者同用）。summary 只能修改单个文件。笔记会记录属性变更的版本，正文 #标签 保持原样。',
     schema: z
       .object({
         paths: z.array(drivePath).min(1).max(100),
         addTags: z.array(driveTag).max(20).optional(),
         removeTags: z.array(driveTag).max(20).optional(),
-        setTags: z.array(driveTag).min(1).max(20).optional(),
+        setTags: z.array(driveTag).max(20).optional(),
         summary: driveSummary.optional(),
       })
       .strict(),
   },
-  memory_attach_base64: {
-    title: '上传附件（base64）',
+  amber_attach_base64: {
+    title: '上传图片或附件（base64）',
     description:
-      '上传 base64 内容（不含 data URI 前缀，解码后最多 10MB），适合图片、PDF 等小附件。上传后在笔记里写 ![[文件名]] 嵌入。更大的文件或视频用 memory_attach_begin。',
+      '上传图片、PDF 等小附件到 Amber 的指定完整路径。base64 不含 data URI 前缀，解码后最多 10 MiB。可在上传时传 tags 标签名数组；以后用 amber_update_meta 按返回的文件路径修改标签。上传后在笔记里写 ![[文件名]] 嵌入。较大的文件用 amber_attach_begin。',
     schema: z
       .object({
         path: drivePath,
@@ -777,10 +821,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_attach_from_url: {
-    title: '从链接上传附件',
+  amber_attach_from_url: {
+    title: '从链接上传图片或附件',
     description:
-      '由服务端下载一个公网 http(s) 链接存为附件（最多 1GB，不能是内网地址）。适合只有链接、拿不到文件内容的 Agent。上传后在笔记里写 ![[文件名]] 嵌入。',
+      '由服务端从公网 HTTP(S) 链接下载图片或附件（最多 1GB）。可传 tags 标签名数组；上传后在笔记里写 ![[文件名]] 嵌入。',
     schema: z
       .object({
         path: drivePath,
@@ -791,10 +835,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_attach_begin: {
+  amber_attach_begin: {
     title: '发起大附件上传',
     description:
-      '大文件或视频（最多 1GB）的上传第一步：返回 uploadId、上传地址和可直接执行的 curl 命令。把命令里的 <本地文件路径> 换成实际文件执行上传，成功后必须调用 memory_attach_commit 登记，否则附件不会出现。会话 2 小时内有效。',
+      '本地图片或其他文件的直传第一步（最多 1GB）。可传 tags 标签名数组。把返回的 curl 命令里的 <本地文件路径> 换成实际路径执行，再用 uploadId 调用 amber_attach_commit 登记。会话 2 小时内有效。',
     schema: z
       .object({
         path: drivePath,
@@ -806,10 +850,10 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_attach_commit: {
+  amber_attach_commit: {
     title: '登记大附件上传',
     description:
-      '大附件上传第二步：curl 上传成功后调用，服务端核对实际大小后登记到 memory_attach_begin 时指定的路径。还没上传会返回 DRIVE_UPLOAD_NOT_RECEIVED。',
+      '大附件上传第二步：curl 上传成功后调用，服务端核对实际大小后登记到 amber_attach_begin 时指定的路径。还没上传会返回 DRIVE_UPLOAD_NOT_RECEIVED。',
     schema: z
       .object({
         uploadId: z.string().regex(/^[a-f\d]{24}$/i),
@@ -817,15 +861,53 @@ export const TENANT_MCP_TOOLS = {
       })
       .strict(),
   },
-  memory_download_url: {
+  amber_download_url: {
     title: '附件下载链接',
     description:
-      '生成附件的签名下载链接（默认 15 分钟，最长 24 小时），并附 curl 命令。能执行命令的 Agent 用它把原文件下载到本地处理。笔记请用 memory_read 读。',
+      '生成附件的签名下载链接（默认 15 分钟，最长 24 小时），并附 curl 命令。能执行命令的 Agent 用它把原文件下载到本地处理。笔记请用 amber_read 读。',
     schema: z
       .object({
         path: drivePath,
         expiresInSeconds: z.number().int().min(60).max(86400).default(900),
       })
+      .strict(),
+  },
+  amber_insight_workspaces: {
+    title: '可分析的母选题',
+    description:
+      '列出我的母选题（小红书与抖音，每个母选题是一个工作区），带子选题数和最近一次推理分析 lastRun（id、状态、时间）。先看有没有近期的分析，用 amber_insight_get 直接读，没有再用 amber_insight_run 新跑。',
+    schema: z.object({}).strict(),
+  },
+  amber_insight_run: {
+    title: '分析母选题并给建议',
+    description:
+      '对一个母选题做推理分析（会产生费用，扣租户 Credit）：收集它的历史文章 / 脚本、发布数据、引用知识、AI 分类规律和相关的 Amber 笔记与文件（PDF、Word、PPT、Excel 会读文字），提炼标签、给标签连线推理出发现，再给有依据的建议。后台执行，立即返回 id，用 amber_insight_get 查结果；同一母选题正在分析时返回同一次。',
+    schema: z
+      .object({
+        workspace: z
+          .string()
+          .regex(/^(?:xhs|douyin)-topic\/\d{1,12}$/)
+          .describe('来自 amber_insight_workspaces，如 xhs-topic/8'),
+        paths: z
+          .array(drivePath)
+          .max(10)
+          .optional()
+          .describe('一定要纳入的 Amber 笔记或文件路径；不传时自动找相关的'),
+        question: z
+          .string()
+          .trim()
+          .max(200)
+          .optional()
+          .describe('这次重点想弄清楚的问题'),
+      })
+      .strict(),
+  },
+  amber_insight_get: {
+    title: '读推理分析结果',
+    description:
+      '读一次推理分析：status（running / done / failed）、stage、summary、coverage（用了多少来源、多少条有表现数据、哪些文件没读到）、nodes（source 来源、tag 标签、finding 发现、suggestion 建议）与 edges（谁支撑谁）。转述结论时带上依据和把握程度 confidence。',
+    schema: z
+      .object({ id: z.string().regex(/^[a-f\d]{24}$/i) })
       .strict(),
   },
 } as const;
@@ -834,13 +916,13 @@ export const TENANT_MCP_TOOLS = {
 export type TenantMcpToolName = keyof typeof TENANT_MCP_TOOLS;
 
 /**
- * @description 团队记忆工具名（`memory_` 开头，原 `drive_` 网盘工具），由 `TenantMcpDriveToolsService` 分发。
- * @keyword-cn 团队记忆工具名, 工具分发
+ * @description Amber 工具名（`amber_` 开头，原 `drive_` 网盘工具），由 `TenantMcpDriveToolsService` 分发。
+ * @keyword-cn Amber 工具名, 工具分发
  * @keyword-en memory-tool-name, tool-dispatch
  */
 export type TenantMcpDriveToolName = Extract<
   TenantMcpToolName,
-  `memory_${string}`
+  `amber_${string}`
 >;
 
 /**
@@ -864,7 +946,7 @@ export const TENANT_MCP_RETIRED_TOOLS: readonly string[] = [
   'douyin_storyboard_generate',
   'douyin_storyboard_shot_image',
   'douyin_storyboard_shot_video',
-  // 团队网盘改成团队记忆后，drive_ 工具换成 memory_ 工具
+  // 团队网盘改成团队记忆后下线的 drive_ 工具（对应的 memory_ 工具现在叫 amber_）
   'drive_overview',
   'drive_tags_list',
   'drive_tag_create',
@@ -882,6 +964,29 @@ export const TENANT_MCP_RETIRED_TOOLS: readonly string[] = [
   'drive_move',
   'drive_delete',
   'drive_update_meta',
+  // 团队记忆改名 Amber 后，memory_ 工具换成 amber_ 工具（迁移 20261216000000-rename-memory-to-amber 改写密钥权限）
+  'memory_overview',
+  'memory_tags',
+  'memory_search',
+  'memory_list',
+  'memory_read',
+  'memory_context',
+  'memory_data',
+  'memory_write',
+  'memory_edit',
+  'memory_append',
+  'memory_history',
+  'memory_restore',
+  'memory_move',
+  'memory_delete',
+  'memory_mkdir',
+  'memory_set_access',
+  'memory_update_meta',
+  'memory_attach_base64',
+  'memory_attach_from_url',
+  'memory_attach_begin',
+  'memory_attach_commit',
+  'memory_download_url',
 ];
 
 /**
@@ -910,6 +1015,7 @@ export const TENANT_MCP_TOOL_META: Record<
 > = {
   gallery_search: { group: '图库与文章', readOnly: true },
   image_upload: { group: '图库与文章' },
+  image_update_tags: { group: '图库与文章', destructive: true },
   library_list: { group: '图库与文章', readOnly: true },
   library_get: { group: '图库与文章', readOnly: true },
   library_create: { group: '图库与文章' },
@@ -959,28 +1065,33 @@ export const TENANT_MCP_TOOL_META: Record<
     group: '抖音 · 探店',
     destructive: true,
   },
-  memory_overview: { group: '团队记忆', readOnly: true },
-  memory_tags: { group: '团队记忆', readOnly: true },
-  memory_search: { group: '团队记忆', readOnly: true },
-  memory_list: { group: '团队记忆', readOnly: true },
-  memory_read: { group: '团队记忆', readOnly: true },
-  memory_context: { group: '团队记忆', readOnly: true },
-  memory_history: { group: '团队记忆', readOnly: true },
-  memory_download_url: { group: '团队记忆', readOnly: true },
-  memory_data: { group: '团队记忆', readOnly: true },
-  memory_write: { group: '团队记忆', destructive: true },
-  memory_edit: { group: '团队记忆', destructive: true },
-  memory_append: { group: '团队记忆' },
-  memory_restore: { group: '团队记忆', destructive: true },
-  memory_move: { group: '团队记忆', destructive: true },
-  memory_delete: { group: '团队记忆', destructive: true },
-  memory_mkdir: { group: '团队记忆' },
-  memory_set_access: { group: '团队记忆', destructive: true },
-  memory_update_meta: { group: '团队记忆', destructive: true },
-  memory_attach_base64: { group: '团队记忆' },
-  memory_attach_from_url: { group: '团队记忆', openWorld: true },
-  memory_attach_begin: { group: '团队记忆' },
-  memory_attach_commit: { group: '团队记忆' },
+  amber_overview: { group: 'Amber', readOnly: true },
+  amber_tags: { group: 'Amber', readOnly: true },
+  amber_search: { group: 'Amber', readOnly: true },
+  amber_list: { group: 'Amber', readOnly: true },
+  amber_read: { group: 'Amber', readOnly: true },
+  amber_context: { group: 'Amber', readOnly: true },
+  amber_history: { group: 'Amber', readOnly: true },
+  amber_download_url: { group: 'Amber', readOnly: true },
+  amber_data: { group: 'Amber', readOnly: true },
+  amber_ref_search: { group: 'Amber', readOnly: true },
+  amber_ref_link: { group: 'Amber', openWorld: true },
+  amber_write: { group: 'Amber', destructive: true },
+  amber_edit: { group: 'Amber', destructive: true },
+  amber_append: { group: 'Amber' },
+  amber_restore: { group: 'Amber', destructive: true },
+  amber_move: { group: 'Amber', destructive: true },
+  amber_delete: { group: 'Amber', destructive: true },
+  amber_mkdir: { group: 'Amber' },
+  amber_set_access: { group: 'Amber', destructive: true },
+  amber_update_meta: { group: 'Amber', destructive: true },
+  amber_attach_base64: { group: 'Amber' },
+  amber_attach_from_url: { group: 'Amber', openWorld: true },
+  amber_attach_begin: { group: 'Amber' },
+  amber_attach_commit: { group: 'Amber' },
+  amber_insight_workspaces: { group: 'Amber', readOnly: true },
+  amber_insight_run: { group: 'Amber' },
+  amber_insight_get: { group: 'Amber', readOnly: true },
 };
 
 /** @keyword-en article-upload, input-validation */

@@ -138,7 +138,7 @@
 - `XHS_ARTICLE_ERROR_MESSAGES` — 文章生成失败码与前端可读中文原因的对照表 | keywords: 文章生成错误码, 失败原因文案, article-error-code, failure-reason-text
 - `XHS_MOTHER_IMAGE_RULE_LAYOUT` — 母题配图规则到固定版式的映射（默认 5 拼 1 竖 / 全拼图 / 全竖图），凑不齐不换版式 | keywords: 母题配图规则, 规则版式, mother-image-rule, rule-layout
 - `XHS_ARTICLE_TODO_RESOURCE_TYPE` — 生成 Todo 绑定子选题时使用的资源类型（定义在 `xhs-article-todo.constants.ts`，服务里转出） | keywords: 生成任务关联资源, 子选题归位, generation-todo-resource, topic-binding
-- `XHS_ARTICLE_DEFAULT_PROMPTS` — 用户没写要求时的默认生文要求（新写 / 改写，`xhs-article-todo.constants.ts`），原样记进 Todo description；团队记忆历史整理靠它分辨要求是不是用户自己写的 | keywords: 生文默认要求, default-article-prompt
+- `XHS_ARTICLE_DEFAULT_PROMPTS` — 用户没写要求时的默认生文要求（新写 / 改写，`xhs-article-todo.constants.ts`），原样记进 Todo description；Amber 历史整理靠它分辨要求是不是用户自己写的 | keywords: 生文默认要求, default-article-prompt
 - `XHS_ARTICLE_CHARGE_RESOURCE_TYPE` — 生成 Todo 上记录生文服务扣费单号的资源类型，进程中断时凭它找回 operationId 退点 | keywords: 扣费单号资源, 中断退点, charge-operation-resource, interrupted-refund
 - `XHS_ARTICLE_RUNTIME_MISS_LIMIT` — 定义持久化运行态缺失真实执行实例时的连续确认次数 | keywords: 异步存活确认, 连续查询, async-liveness-confirmation, consecutive-polls
 - `XHS_ARTICLE_SERVICE_CODE` — 将小红书生文工作流绑定到固定收费服务 | keywords: 生文服务编码, 服务计费, text-service-code, service-billing

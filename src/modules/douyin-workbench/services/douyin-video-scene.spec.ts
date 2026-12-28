@@ -38,6 +38,18 @@ import {
 } from './douyin-video-scene-doodles.js';
 import { DouyinVideoSceneService } from './douyin-video-scene.service.js';
 
+// 这里测的是排版引擎、预设模板与内置风格本身，按全部启用跑（目录里没有启用清单就是全部启用）；
+// 启用清单与默认的上下模板见 douyin-video-scene-top-bottom.spec.ts
+jest.mock('./douyin-video-scene-availability.js', () => {
+  const actual = jest.requireActual<
+    typeof import('./douyin-video-scene-availability.js')
+  >('./douyin-video-scene-availability.js');
+  return {
+    ...actual,
+    sceneAvailability: () => actual.sceneAvailability('/no-such-dir'),
+  };
+});
+
 /** 排字、取色都在本机跑 sharp，全量并行跑测试时单个用例可能超过默认 5 秒 */
 jest.setTimeout(60_000);
 

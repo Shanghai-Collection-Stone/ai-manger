@@ -17,8 +17,8 @@ import { MemoryLinkService } from './services/memory-link.service.js';
 
 /**
  * @description 网盘模块(v2),租户网盘真实文件存储、文件树 CRUD、容量配额与审计埋点；
- *   团队记忆(原团队网盘：Obsidian 式笔记、双链与版本、成员个人目录、标签与全文检索、本地/OSS 附件存储、直传)由 `DriveService`
- *   与 `MemoryLinkService` 提供，导出给 tenant-mcp 的 memory_ 工具使用。
+ *   Amber(原团队网盘：Obsidian 式笔记、双链与版本、成员个人目录、标签与全文检索、本地/OSS 附件存储、直传)由 `DriveService`
+ *   与 `MemoryLinkService` 提供，导出给 tenant-mcp 的 amber_ 工具使用。
  *   `VideoLibraryModule` 提供 OSS 签名与对象读写。
  * @keyword-en netdisk module
  * @keyword-cn 网盘模块

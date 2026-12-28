@@ -14,17 +14,17 @@ import { DriveService } from '../services/drive.service.js';
 import { driveMimeOf } from '../services/drive-path.js';
 
 /**
- * @description 网盘本地存储模式的直传与下载入口。不走后台登录态，凭 `memory_attach_begin` / `memory_download_url`
+ * @description 网盘本地存储模式的直传与下载入口。不走后台登录态，凭 `amber_attach_begin` / `amber_download_url`
  *   签发的 HMAC 令牌访问(令牌带有效期，只能用于对应的上传会话或文件)。OSS 模式下客户端直连 OSS，不经过这里。
  * @keyword-en drive transfer controller
  * @keyword-cn 网盘传输控制器
  */
-@Controller('api/drive/transfer')
+@Controller(['api/amber/transfer', 'api/drive/transfer'])
 export class DriveTransferController {
   constructor(private readonly drive: DriveService) {}
 
   /**
-   * @description 接收 PUT 原始字节(`curl -T 文件 URL`)，写完后需再调 `memory_attach_commit` 登记
+   * @description 接收 PUT 原始字节(`curl -T 文件 URL`)，写完后需再调 `amber_attach_commit` 登记
    * @keyword-en drive local upload endpoint
    * @keyword-cn 本地直传端点
    */
@@ -33,7 +33,7 @@ export class DriveTransferController {
     const payload = this.drive.storage.verifyToken(token);
     if (!payload || payload.t !== 'up')
       throw new UnauthorizedException(
-        'DRIVE_TRANSFER_TOKEN_INVALID：上传链接无效或已过期，请重新调用 memory_attach_begin',
+        'DRIVE_TRANSFER_TOKEN_INVALID：上传链接无效或已过期，请重新调用 amber_attach_begin',
       );
     if (
       req.readableEnded ||
@@ -48,7 +48,7 @@ export class DriveTransferController {
     return {
       ok: true,
       receivedBytes: result.receivedBytes,
-      next: '文件已收到，请调用 memory_attach_commit 登记',
+      next: '文件已收到，请调用 amber_attach_commit 登记',
     };
   }
 

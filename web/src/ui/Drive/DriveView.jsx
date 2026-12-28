@@ -12,22 +12,22 @@ import { btn } from './driveUi.jsx';
 import MemoryWorkspace from './MemoryWorkspace.jsx';
 
 /**
- * @description 团队记忆(原团队网盘)主界面：「笔记」页是像 Obsidian 一样的三栏笔记工作区(见 `MemoryWorkspace.jsx`)；
+ * @description Amber(原团队记忆、团队网盘)主界面：「笔记」页是像 Obsidian 一样的三栏笔记工作区(见 `MemoryWorkspace.jsx`)；
  *   「偏好数据」页看自己的偏好笔记(可立即更新、开关按偏好出稿)和行为记录(文章生成、脚本挑选、编辑习惯、脚本与成片、发布)并可清空，
  *   管理员在这里开关全团队采集与自动归类、整理历史数据；
  *   「接入 AI」页成员自己生成 MCP 链接交给 bot(谁生成用谁的)；租户管理员另有「管理」页(容量、成员用量、标签合并删除、成员 AI 链接)。
- *   网页后台、独立页与桌面端「团队记忆」板块共用这一份(桌面端副本在 xhs-manger `src/workbench/views/drive/`，
+ *   网页后台、独立页与桌面端「Amber」板块共用这一份(桌面端副本在 xhs-manger `src/workbench/views/drive/`，
  *   同目录的 driveApi.js、drivePrompt.js、driveUi.jsx、memoryNote.js、NoteEditor.jsx、noteEditorKit.js、MemoryWorkspace.jsx 也一样，改动请两边同步)。
- * @keyword-cn 团队记忆界面, 团队网盘界面, 共用组件
+ * @keyword-cn Amber 界面, 团队网盘界面, 共用组件
  * @keyword-en memory-view, drive-view, shared-component
  */
 
 /**
  * @description 管理页(租户管理员)：容量、成员用量、标签管理与 MCP 接入说明
- * @keyword-cn 团队记忆管理页, 网盘管理页, 标签管理, 成员用量
+ * @keyword-cn Amber 管理页, 网盘管理页, 标签管理, 成员用量
  * @keyword-en drive-admin-panel, tag-management, member-usage
  */
-function ManagePanel({ api, tags, onTagsChanged, onNotice, aiLinks = true }) {
+function ManagePanel({ api, tags, onTagsChanged, onNotice }) {
   const [stats, setStats] = useState(null);
   const [error, setError] = useState('');
   const [capacityGb, setCapacityGb] = useState('');
@@ -269,12 +269,12 @@ function ManagePanel({ api, tags, onTagsChanged, onNotice, aiLinks = true }) {
           </tbody>
         </table>
         {mergeFrom ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-orange-50 p-3 text-xs text-orange-800">
             把「{mergeFrom.name}」（{mergeFrom.fileCount} 个文件）合并到
             <select
               value={mergeInto}
               onChange={(event) => setMergeInto(event.target.value)}
-              className="rounded border border-amber-300 px-2 py-1"
+              className="rounded border border-orange-300 px-2 py-1"
             >
               <option value="">选择目标标签</option>
               {tags
@@ -306,7 +306,7 @@ function ManagePanel({ api, tags, onTagsChanged, onNotice, aiLinks = true }) {
         ) : null}
       </section>
 
-      {aiLinks ? <AiLinksAdminSection api={api} onNotice={onNotice} /> : null}
+      <AiLinksAdminSection api={api} onNotice={onNotice} />
     </div>
   );
 }
@@ -358,7 +358,7 @@ const absoluteUrl = (url) => {
 };
 
 /**
- * @description 「接入 AI」页：成员生成自己的 MCP 链接(身份固定是本人，只开放团队记忆工具)，复制接入提示词或带密钥的链接交给 bot；
+ * @description 「接入 AI」页：成员生成自己的 MCP 链接(身份固定是本人，只开放 Amber 工具)，复制接入提示词或带密钥的链接交给 bot；
  *   可重置(旧链接立即失效)或删除。被管理员停用的链接显示「已被管理员停用」，本人不能恢复。
  * @keyword-cn 接入AI, 个人MCP链接
  * @keyword-en ai-links-panel, personal-mcp-link
@@ -437,10 +437,10 @@ function AiLinksPanel({ api, onNotice }) {
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-5 text-sm">
       {error ? <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-600">{error}</p> : null}
-      <section className="rounded-2xl border border-violet-100 bg-violet-50/60 p-5 text-xs leading-relaxed text-slate-600">
-        <h3 className="mb-2 text-sm font-semibold text-slate-800">把团队记忆接给 AI</h3>
+      <section className="rounded-2xl border border-amber-100 bg-amber-50/60 p-5 text-xs leading-relaxed text-slate-600">
+        <h3 className="mb-2 text-sm font-semibold text-slate-800">把 Amber 接给 AI</h3>
         <p>
-          生成一条你自己的 MCP 链接，复制「接入提示词」整段发给 Muse、WorkBuddy、GPT、Claude 等 bot。bot 在团队记忆里就是你「
+          生成一条你自己的 MCP 链接，复制「接入提示词」整段发给 Muse、WorkBuddy、GPT、Claude 等 bot。bot 在 Amber 里就是你「
           {data.me.displayName}」：
           {data.me.isAdmin
             ? '你是管理员，用读写链接时 bot 能写所有成员的目录，请只交给你信任的 bot。'
@@ -451,12 +451,12 @@ function AiLinksPanel({ api, onNotice }) {
         </p>
       </section>
       {!data.enabled ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
-          管理员已关闭成员个人 AI 链接：已有链接暂时失效，也不能新建。需要的话请联系管理员在「团队记忆 → 管理」里打开。
+        <p className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-xs text-orange-700">
+          管理员已关闭成员个人 AI 链接：已有链接暂时失效，也不能新建。需要的话请联系管理员在「Amber → 管理」里打开。
         </p>
       ) : null}
       {url && !/^https?:/.test(url) ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
+        <p className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-xs text-orange-700">
           服务端没有配置对外访问地址（APP_URL），复制出的链接不完整，bot 连不上。请联系管理员配置后再复制。
         </p>
       ) : null}
@@ -630,8 +630,8 @@ function AiLinksAdminSection({ api, onNotice }) {
         </label>
       </div>
       <p className="mb-3 text-xs leading-relaxed text-slate-500">
-        谁生成用谁的：成员在「接入 AI」里自己生成链接，bot 以成员本人身份读写团队记忆：能写自己的个人目录和团队区域，别人的个人目录只读。管理员看不到密钥，发现泄露可以停用或删除。
-        后台「MCP 接入」里的密钥以创建它的管理员身份操作团队记忆（可写所有成员的目录）。
+        谁生成用谁的：成员在「接入 AI」里自己生成链接，bot 以成员本人身份读写 Amber：能写自己的个人目录和团队区域，别人的个人目录只读。管理员看不到密钥，发现泄露可以停用或删除。
+        后台「MCP 接入」里的密钥以创建它的管理员身份操作 Amber（可写所有成员的目录）。
       </p>
       {error ? <p className="mb-2 text-xs text-rose-600">{error}</p> : null}
       {data?.links.length ? (
@@ -700,18 +700,24 @@ function AiLinksAdminSection({ api, onNotice }) {
 }
 
 /**
- * @type {string} 平台超管在团队记忆页上次选的空间(租户 ID 或 `platform`；只是记住选择，读写失败不影响使用)。
+ * @type {string} 平台超管在 Amber 页上次选的空间(租户 ID 或 `platform`；只是记住选择，读写失败不影响使用)。
  *   换了键名：旧键记的租户不再自动打开，没选过就默认进平台自己的空间。
  */
-const PLATFORM_TENANT_KEY = 'drive_memory_scope';
+const PLATFORM_TENANT_KEY = 'amber_scope';
+/** @type {string} 改名 Amber 之前的键：新键没有时读它，下次选择时写进新键。 */
+const LEGACY_PLATFORM_TENANT_KEY = 'drive_memory_scope';
 
-/** @type {{id: string, name: string}} 平台自己的团队记忆空间(不属于任何租户的平台超管与平台运营的数据)。 */
+/** @type {{id: string, name: string}} 平台自己的 Amber 空间(不属于任何租户的平台超管与平台运营的数据)。 */
 const PLATFORM_CHOICE = { id: 'platform', name: '平台（我自己的数据）' };
 
 /** @description 读上次选的空间。 */
 function readPlatformTenant() {
   try {
-    return globalThis.localStorage?.getItem(PLATFORM_TENANT_KEY) || '';
+    return (
+      globalThis.localStorage?.getItem(PLATFORM_TENANT_KEY) ||
+      globalThis.localStorage?.getItem(LEGACY_PLATFORM_TENANT_KEY) ||
+      ''
+    );
   } catch {
     return '';
   }
@@ -722,6 +728,7 @@ function writePlatformTenant(id) {
   try {
     if (id) globalThis.localStorage?.setItem(PLATFORM_TENANT_KEY, id);
     else globalThis.localStorage?.removeItem(PLATFORM_TENANT_KEY);
+    globalThis.localStorage?.removeItem(LEGACY_PLATFORM_TENANT_KEY);
   } catch {
     // 存不了就每次重选
   }
@@ -801,9 +808,9 @@ const HISTORY_STAGE_LABEL = {
 };
 
 /**
- * @description 「整理历史数据」(管理员)：统计开始记录行为之前还能补进团队记忆的旧数据(待建作品笔记、候选脚本、AI 选题 / 写文章、存库)，
+ * @description 「整理历史数据」(管理员)：统计开始记录行为之前还能补进 Amber 的旧数据(待建作品笔记、候选脚本、AI 选题 / 写文章、存库)，
  *   确认后后台补作品笔记、按当时时间还原各成员的旧记录并重新总结偏好笔记、AI 归类；整理中每 3 秒刷新进度，结束后通知外层刷新。
- * @keyword-cn 整理历史数据, 旧数据补进团队记忆
+ * @keyword-cn 整理历史数据, 旧数据补进 Amber
  * @keyword-en history-import-section, backfill-memory
  * @param {{api: object, onNotice: (text: string) => void, onFinished: () => void}} props onFinished 整理结束后刷新外层数据。
  * @returns {JSX.Element|null} 区块；接口不可用时不显示。
@@ -887,7 +894,7 @@ function HistorySection({ api, onNotice, onFinished }) {
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold text-slate-800">整理历史数据</h3>
         {running ? (
-          <span className="text-[11px] text-violet-600">
+          <span className="text-[11px] text-amber-700">
             正在{HISTORY_STAGE_LABEL[view.stage] || '整理'}
             {view.total ? ` ${view.done ?? 0}/${view.total}` : view.done ? ` ${view.done}` : ''}…
           </span>
@@ -903,7 +910,7 @@ function HistorySection({ api, onNotice, onFinished }) {
         </button>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-slate-500">
-        把开始记录行为之前的旧数据一次补进团队记忆：已出成片或进了发布库的抖音脚本、文章库里的文章补建作品笔记并交给 AI 归类；
+        把开始记录行为之前的旧数据一次补进 Amber：已出成片或进了发布库的抖音脚本、文章库里的文章补建作品笔记并交给 AI 归类；
         近一年的候选脚本挑选、AI 选题、AI 写文章、改稿和存库按当时的时间还原给各位成员，再重新总结他们的偏好笔记。
         重复整理不会重复写，清空过自己数据的成员不会被补回。
       </p>
@@ -935,14 +942,14 @@ function HistorySection({ api, onNotice, onFinished }) {
         </>
       ) : null}
       {!collecting ? (
-        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
+        <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2 text-xs text-orange-700">
           行为数据采集已关闭：只补建作品笔记并归类，不还原旧记录、不总结偏好。
         </p>
       ) : null}
       {running && view.total ? (
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
           <div
-            className="h-full rounded-full bg-violet-500 transition-all"
+            className="h-full rounded-full bg-amber-500 transition-all"
             style={{ width: `${Math.min(100, Math.round(((view.done ?? 0) / view.total) * 100))}%` }}
           />
         </div>
@@ -957,7 +964,7 @@ function HistorySection({ api, onNotice, onFinished }) {
         </p>
       ) : null}
       {view?.interrupted ? (
-        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
+        <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2 text-xs text-orange-700">
           上次整理没跑完就中断了，可以再点一次，已补过的不会重复。
         </p>
       ) : null}
@@ -1112,7 +1119,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
             >
               {prefs.inject ? '生成时按我的偏好出稿' : '生成时不参考偏好'}
             </span>
-            {prefsRunning ? <span className="text-[11px] text-violet-600">正在更新…</span> : null}
+            {prefsRunning ? <span className="text-[11px] text-amber-700">正在更新…</span> : null}
             <div className="ml-auto flex gap-1">
               <button
                 type="button"
@@ -1156,7 +1163,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
                     {item.pending ? ` · ${item.pending} 条新记录` : ''}
                   </span>
                   {item.path && onOpenNote ? (
-                    <button type="button" onClick={() => onOpenNote(item.path)} className="shrink-0 text-violet-600 hover:underline">
+                    <button type="button" onClick={() => onOpenNote(item.path)} className="shrink-0 text-amber-700 hover:underline">
                       打开
                     </button>
                   ) : null}
@@ -1177,7 +1184,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
             >
               {enabled && autoClassify ? '自动归类已开启' : '自动归类已关闭'}
             </span>
-            {running ? <span className="text-[11px] text-violet-600">正在整理…</span> : null}
+            {running ? <span className="text-[11px] text-amber-700">正在整理…</span> : null}
             {isAdmin ? (
               <div className="ml-auto flex gap-1">
                 <button
@@ -1229,7 +1236,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
                   key={item.name}
                   type="button"
                   onClick={() => onOpenNote(item.path)}
-                  className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] text-violet-700 hover:bg-violet-100"
+                  className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 hover:bg-amber-100"
                 >
                   {item.name} · {item.workCount}
                 </button>
@@ -1289,7 +1296,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
               key={key || 'all'}
               type="button"
               onClick={() => setSource(key)}
-              className={`rounded-lg px-2 py-1 text-xs ${source === key ? 'bg-violet-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+              className={`rounded-lg px-2 py-1 text-xs ${source === key ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
             >
               {label}
             </button>
@@ -1310,7 +1317,7 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
                     历史
                   </span>
                 ) : event.channel === 'mcp' ? (
-                  <span className="shrink-0 rounded bg-violet-50 px-1.5 text-[10px] text-violet-600">AI</span>
+                  <span className="shrink-0 rounded bg-amber-50 px-1.5 text-[10px] text-amber-700">AI</span>
                 ) : null}
               </li>
             ))}
@@ -1324,8 +1331,8 @@ function BehaviorPanel({ api, isAdmin, isMember = false, onNotice, onOpenNote })
 }
 
 /**
- * @description 平台超管选要看的团队记忆：平台自己的空间（排第一），或代为管理某个租户；上次选的租户还在列表里就直接进入。
- * @keyword-cn 选择租户, 平台超管团队记忆
+ * @description 平台超管选要看的 Amber：平台自己的空间（排第一），或代为管理某个租户；上次选的租户还在列表里就直接进入。
+ * @keyword-cn 选择租户, 平台超管 Amber
  * @keyword-en tenant-picker, platform-drive
  * @param {{apiBase: string, embedded: boolean, onPick: (tenant: {id: string, name: string}) => void}} props
  * @returns {JSX.Element} 选择页。
@@ -1363,9 +1370,9 @@ function TenantPicker({ apiBase, embedded, onPick }) {
       className={`flex items-center justify-center bg-white p-8 text-slate-800 ${embedded ? 'min-h-[70vh]' : 'h-full min-h-0'}`}
     >
       <div className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-200 p-6 shadow-sm">
-        <h2 className="text-sm font-semibold">选择要看的团队记忆</h2>
+        <h2 className="text-sm font-semibold">选择要看的 Amber</h2>
         <p className="text-xs leading-5 text-slate-500">
-          团队记忆按租户隔离。选「平台（我自己的数据）」看你和平台运营账号下的作品、偏好与历史；选租户则代为管理它的笔记、标签和成员 AI
+          Amber 按租户隔离。选「平台（我自己的数据）」看你和平台运营账号下的作品、偏好与历史；选租户则代为管理它的笔记、标签和成员 AI
           链接。
         </p>
         {error ? (
@@ -1403,16 +1410,16 @@ function TenantPicker({ apiBase, embedded, onPick }) {
 }
 
 /**
- * @description 团队记忆(原团队网盘)主界面。平台超管直接打开(没传 tenantId)时默认进平台自己的空间(`platform`)，
+ * @description Amber(原团队记忆、团队网盘)主界面。平台超管直接打开(没传 tenantId)时默认进平台自己的空间(`platform`)，
  *   上次选过某个租户就先去选择页(租户还在就直接进入)；判断不出角色时等后端报 TENANT_ID_REQUIRED 再选。
- *   顶栏一直写明当前看的是平台还是哪个租户，可以切换；后台「团队记忆」Tab 自己传 tenantId，不走这一步。
+ *   顶栏一直写明当前看的是平台还是哪个租户，可以切换；后台「Amber」Tab 自己传 tenantId，不走这一步。
  *   不带租户的平台运营不用选，后端直接给平台空间。
- * @keyword-cn 团队记忆主界面, 团队网盘主界面, 平台超管选租户, 平台团队记忆
+ * @keyword-cn Amber 主界面, 团队网盘主界面, 平台超管选租户, 平台 Amber
  * @keyword-en drive-view, platform-tenant, platform-memory
  * @param {{apiBase?: string, tenantId?: string, initialSection?: string, embedded?: boolean, pdfInline?: boolean}} props
  *   apiBase 后端根地址(同源为空)；tenantId 平台超管选的租户(或 `platform`)；initialSection 为 `manage` 时直接打开管理页、`ai` 打开「接入 AI」、`behavior` 打开「偏好数据」、`upload` 时打开上传；
  *   embedded 为 true 时高度跟随父容器(后台 Tab 内)，否则铺满屏幕；pdfInline 为 false 时 PDF 不内嵌预览(桌面端 CSP 不放行 iframe)。
- * @returns {JSX.Element} 团队记忆界面。
+ * @returns {JSX.Element} Amber 界面。
  */
 export default function DriveView(props) {
   const { apiBase = '', tenantId = '', embedded = false } = props;
@@ -1440,7 +1447,7 @@ export default function DriveView(props) {
       tenantBar={
         picked ? (
           <span className="flex items-center gap-2 text-xs text-slate-500">
-            {platform ? '正在看平台自己的团队记忆（不属于任何租户）' : `正在管理租户「${picked.name || picked.id}」`}
+            {platform ? '正在看平台自己的 Amber（不属于任何租户）' : `正在管理租户「${picked.name || picked.id}」`}
             <button
               type="button"
               onClick={() => {
@@ -1448,7 +1455,7 @@ export default function DriveView(props) {
                 setNeedTenant(true);
                 setPicked(null);
               }}
-              className="text-violet-600 hover:underline"
+              className="text-amber-700 hover:underline"
             >
               {platform ? '切换到租户' : '切换'}
             </button>
@@ -1460,11 +1467,14 @@ export default function DriveView(props) {
 }
 
 /**
- * @description 团队记忆工作区外壳：顶栏(笔记 / 接入 AI / 管理、容量)、提示条，内容区按页切换
- * @keyword-cn 团队记忆外壳, 网盘工作区
+ * @description Amber 工作区外壳：顶栏(笔记 / 接入 AI / 管理、容量)、提示条，内容区按页切换
+ * @keyword-cn Amber 外壳, 网盘工作区
  * @keyword-en memory-shell, drive-workspace
  * @param {{apiBase?: string, tenantId?: string, initialSection?: string, embedded?: boolean, pdfInline?: boolean,
- *   onTenantRequired?: () => void, tenantBar?: React.ReactNode}} props
+ *   onTenantRequired?: () => void, tenantBar?: React.ReactNode,
+ *   request?: {path?: string, section?: 'notes'|'behavior'|'ai'|'manage', nonce: number} | null,
+ *   onSection?: (section: string) => void}} props
+ *   request 外壳要求打开的笔记 / 文件或分区(nonce 变了才生效)；onSection 当前分区变化时回调；
  *   onTenantRequired 后端报「需要指定租户」时回调(平台超管)；tenantBar 顶栏里显示的当前租户与切换入口。
  * @returns {JSX.Element} 工作区。
  */
@@ -1476,6 +1486,8 @@ function DriveWorkspace({
   pdfInline = true,
   onTenantRequired,
   tenantBar = null,
+  request = null,
+  onSection,
 }) {
   const api = useMemo(() => createDriveApi({ apiBase, tenantId }), [apiBase, tenantId]);
   const [overview, setOverview] = useState(null);
@@ -1497,6 +1509,17 @@ function DriveWorkspace({
     setOpenRequest({ path, nonce: Date.now() });
     setTab('notes');
   }, []);
+
+  // 外壳(桌面端)要求打开某篇笔记、文件，或切到某个分区
+  useEffect(() => {
+    if (request?.path) openNote(request.path);
+    else if (request?.section) setTab(request.section);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.nonce]);
+
+  useEffect(() => {
+    onSection?.(tab);
+  }, [onSection, tab]);
 
   const loadTags = useCallback(async () => {
     try {
@@ -1536,8 +1559,8 @@ function DriveWorkspace({
   }, [notice]);
 
   const isAdmin = Boolean(overview?.me.isAdmin);
-  // 个人 AI 链接只给租户成员：平台超管代管某个租户时(传了 tenantId)、平台自己的空间都不显示
-  const canLink = Boolean(overview) && !tenantId && !overview.platform;
+  // 个人 AI 链接只进自己所在的空间(租户成员进本租户，平台账号进平台空间)；平台超管代管某个租户时不显示
+  const canLink = Boolean(overview) && (!tenantId || overview.platform);
 
   if (!overview && error)
     return (
@@ -1552,7 +1575,7 @@ function DriveWorkspace({
       type="button"
       onClick={() => setTab(value)}
       aria-pressed={tab === value}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${tab === value ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${tab === value ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
     >
       <Icon size={15} />
       {label}
@@ -1603,7 +1626,6 @@ function DriveWorkspace({
             tags={tags}
             onTagsChanged={loadTags}
             onNotice={setNotice}
-            aiLinks={!overview?.platform}
           />
         </div>
       ) : tab === 'behavior' ? (
@@ -1620,6 +1642,10 @@ function DriveWorkspace({
         <div className="min-h-0 flex-1 overflow-auto">
           <AiLinksPanel api={api} onNotice={setNotice} />
         </div>
+      ) : tab === 'ai' ? (
+        <p className="p-6 text-sm text-slate-500">
+          个人 AI 链接只能接入自己所在的空间。请先切换到平台自己的 Amber，或在「管理」里查看这个租户的链接。
+        </p>
       ) : (
         <MemoryWorkspace
           api={api}

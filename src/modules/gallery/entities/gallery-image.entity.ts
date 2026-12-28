@@ -12,6 +12,8 @@ export interface GalleryImageEntity {
   /** @description 租户ID，scope=tenant 时必填 */
   tenantId?: string;
   groupId?: string | number;
+  /** @description 入库来源，旧图片可能缺少此字段。 */
+  source?: 'upload' | 'generated' | 'video-frame';
   originalName: string;
   fileName: string;
   url: string;
@@ -84,6 +86,7 @@ export interface GalleryImageCreateInput {
   /** @description 租户ID */
   tenantId?: string;
   groupId?: string | number;
+  source?: GalleryImageEntity['source'];
   originalName: string;
   fileName: string;
   url: string;

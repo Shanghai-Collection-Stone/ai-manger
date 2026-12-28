@@ -941,6 +941,7 @@ export class DouyinWorkbenchAgentService {
         scope: 'tenant',
         groupId: group.id,
         ...file,
+        source: 'upload',
         tags: [String(store.name).slice(0, 30)],
       },
     ]);

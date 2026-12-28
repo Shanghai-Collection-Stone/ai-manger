@@ -163,40 +163,38 @@ function fileNameHint(url: URL, disposition: string | null): string {
   }
 }
 
+type SafeResponse = Awaited<ReturnType<typeof undiciFetch>>;
+
 /**
- * @description 安全下载一个公网链接到临时文件：手动跟随最多 5 次跳转并逐次校验地址，按字节上限截断(超限即中止并删临时文件)
- * @keyword-en download url to temp file
- * @keyword-cn 下载链接到临时文件
+ * @description 安全打开一个公网链接：手动跟随最多 5 次跳转并逐次校验地址，返回最终响应与地址；
+ *   非 2xx 或没有响应体时报 `DRIVE_URL_FETCH_FAILED`(`action` 是报错里的动作，如「下载」「打开网页」)
+ * @keyword-en open url safely
+ * @keyword-cn 安全打开链接
  */
-export async function downloadToTempFile(
+async function openSafely(
   raw: string,
-  maxBytes: number,
-): Promise<{
-  tmpPath: string;
-  sizeBytes: number;
-  contentType: string;
-  fileName: string;
-}> {
+  init: { timeoutMs: number; headers: Record<string, string>; action: string },
+): Promise<{ url: URL; response: SafeResponse & { body: NonNullable<SafeResponse['body']> } }> {
   let url = validateDownloadUrl(raw);
-  let response: Awaited<ReturnType<typeof undiciFetch>> | undefined;
+  let response: SafeResponse | undefined;
   for (let hop = 0; hop <= 5; hop += 1) {
     try {
       response = await undiciFetch(url, {
         dispatcher: agent,
         redirect: 'manual',
-        signal: AbortSignal.timeout(30 * 60 * 1000),
-        headers: { 'User-Agent': 'netdisk-fetch/1.0' },
+        signal: AbortSignal.timeout(init.timeoutMs),
+        headers: init.headers,
       });
     } catch (error) {
       const code = (error as { cause?: { code?: string } })?.cause?.code;
       if (code === 'DRIVE_URL_FORBIDDEN')
         driveBadRequest(
           'DRIVE_URL_FORBIDDEN',
-          '链接指向内网或保留地址，不能下载',
+          `链接指向内网或保留地址，不能${init.action}`,
         );
       driveBadRequest(
         'DRIVE_URL_FETCH_FAILED',
-        `下载失败：${error instanceof Error ? error.message : String(error)}`,
+        `${init.action}失败：${error instanceof Error ? error.message : String(error)}`,
       );
     }
     if (response.status >= 300 && response.status < 400) {
@@ -213,9 +211,36 @@ export async function downloadToTempFile(
     await response?.body?.cancel();
     driveBadRequest(
       'DRIVE_URL_FETCH_FAILED',
-      `下载失败：HTTP ${response?.status ?? '无响应'}`,
+      `${init.action}失败：HTTP ${response?.status ?? '无响应'}`,
     );
   }
+  return {
+    url,
+    response: response as SafeResponse & {
+      body: NonNullable<SafeResponse['body']>;
+    },
+  };
+}
+
+/**
+ * @description 安全下载一个公网链接到临时文件：手动跟随最多 5 次跳转并逐次校验地址，按字节上限截断(超限即中止并删临时文件)
+ * @keyword-en download url to temp file
+ * @keyword-cn 下载链接到临时文件
+ */
+export async function downloadToTempFile(
+  raw: string,
+  maxBytes: number,
+): Promise<{
+  tmpPath: string;
+  sizeBytes: number;
+  contentType: string;
+  fileName: string;
+}> {
+  const { url, response } = await openSafely(raw, {
+    timeoutMs: 30 * 60 * 1000,
+    headers: { 'User-Agent': 'netdisk-fetch/1.0' },
+    action: '下载',
+  });
   const declared = Number(response.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body.cancel();
@@ -263,5 +288,68 @@ export async function downloadToTempFile(
       .split(';')[0]
       .trim(),
     fileName: fileNameHint(url, response.headers.get('content-disposition')),
+  };
+}
+
+/** @description 打开网页时用的请求头：像浏览器一样要中文页面，不少站点只给浏览器返回完整的标题与封面。 */
+const PAGE_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 AmberLinkPreview/1.0',
+  Accept:
+    'text/html,application/xhtml+xml,application/xml;q=0.9,image/*;q=0.8,*/*;q=0.5',
+  'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
+};
+
+/**
+ * @description 安全打开一个网页(外网链接引用用)：跟随跳转并逐次校验地址；HTML / 纯文本最多读 `maxBytes` 字节(超出截断，不报错)，
+ *   其他类型(图片、视频、PDF…)不读正文，只返回类型与最终地址
+ * @keyword-en fetch web page
+ * @keyword-cn 抓取网页
+ */
+export async function fetchWebPage(
+  raw: string,
+  maxBytes = 3 * 1024 * 1024,
+  timeoutMs = 20 * 1000,
+): Promise<{ url: string; contentType: string; body: Buffer | null; truncated: boolean }> {
+  const { url, response } = await openSafely(raw, {
+    timeoutMs,
+    headers: PAGE_HEADERS,
+    action: '打开网页',
+  });
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  const textual =
+    !contentType ||
+    /^(text\/|application\/(xhtml\+xml|xml|json))/.test(contentType);
+  if (!textual) {
+    await response.body.cancel().catch(() => undefined);
+    return { url: url.toString(), contentType, body: null, truncated: false };
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let truncated = false;
+  try {
+    for await (const chunk of Readable.fromWeb(response.body)) {
+      const buffer = Buffer.from(chunk as Uint8Array);
+      chunks.push(buffer);
+      size += buffer.length;
+      if (size >= maxBytes) {
+        truncated = true;
+        break;
+      }
+    }
+  } catch (error) {
+    if (!chunks.length)
+      driveBadRequest(
+        'DRIVE_URL_FETCH_FAILED',
+        `打开网页失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    truncated = true;
+  }
+  if (truncated) await response.body.cancel().catch(() => undefined);
+  return {
+    url: url.toString(),
+    contentType,
+    body: Buffer.concat(chunks).subarray(0, maxBytes),
+    truncated,
   };
 }

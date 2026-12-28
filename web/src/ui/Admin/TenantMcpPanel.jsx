@@ -74,9 +74,9 @@ function PermissionPicker({ tools, selected, onChange, disabled }) {
 }
 
 /**
- * @description 密钥的团队记忆身份说明：谁生成用谁的，管理员密钥就是创建人本人(管理员身份可写所有成员目录)；
+ * @description 密钥的 Amber 身份说明：谁生成用谁的，管理员密钥就是创建人本人(管理员身份可写所有成员目录)；
  *   旧版指定过别人的密钥标出来，可一键改回创建人。
- * @keyword-cn 团队记忆身份说明, 网盘身份说明
+ * @keyword-cn Amber 身份说明, 网盘身份说明
  * @keyword-en drive-identity-line
  */
 function DriveIdentityLine({ item, members, busy, onReset }) {
@@ -86,7 +86,7 @@ function DriveIdentityLine({ item, members, busy, onReset }) {
   if (legacy)
     return (
       <p className="mt-1 text-xs text-amber-700">
-        团队记忆身份是旧版指定的「{nameOf(item.driveMemberId) || '已停用成员'}」，不是创建人「
+        Amber 身份是旧版指定的「{nameOf(item.driveMemberId) || '已停用成员'}」，不是创建人「
         {nameOf(item.createdBy) || '平台管理员'}」：bot 写的笔记会记在对方名下。{' '}
         <button
           disabled={busy}
@@ -95,12 +95,12 @@ function DriveIdentityLine({ item, members, busy, onReset }) {
         >
           改回创建人
         </button>
-        ；要让 bot 用某位成员的身份，请让他在「团队记忆 → 接入 AI」里自己生成链接。
+        ；要让 bot 用某位成员的身份，请让他在「Amber → 接入 AI」里自己生成链接。
       </p>
     );
   return (
     <p className="mt-1 text-xs text-slate-500">
-      团队记忆身份：创建人「{nameOf(item.createdBy) || '平台管理员'}」（管理员身份，memory_ 工具可写所有成员的目录）
+      Amber 身份：创建人「{nameOf(item.createdBy) || '平台管理员'}」（管理员身份，amber_ 工具可写所有成员的目录）
     </p>
   );
 }
@@ -132,7 +132,7 @@ function KeyEditor({
           ? ` · 到期 ${new Date(item.expiresAt).toLocaleString()}`
           : ''}
       </div>
-      {item.permissions.some((name) => name.startsWith('memory_')) ||
+      {item.permissions.some((name) => name.startsWith('amber_')) ||
       item.driveMemberId ? (
         <DriveIdentityLine
           item={item}
@@ -406,8 +406,8 @@ function EndpointEditor({
           </label>
         </div>
         <p className="text-xs text-slate-500">
-          勾选允许此密钥使用的工具。新密钥默认没有权限。谁生成用谁的：这把密钥以你本人身份操作（memory_ 工具可写所有成员的目录）；
-          要让 bot 以某位成员的身份用团队记忆，请让他在「团队记忆 → 接入 AI」里自己生成链接。
+          勾选允许此密钥使用的工具。新密钥默认没有权限。谁生成用谁的：这把密钥以你本人身份操作（amber_ 工具可写所有成员的目录）；
+          要让 bot 以某位成员的身份用 Amber，请让他在「Amber → 接入 AI」里自己生成链接。
         </p>
         <PermissionPicker
           tools={tools}
@@ -548,10 +548,10 @@ export default function TenantMcpPanel({
       </p>
       {ready && data.personal ? (
         <p className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-          成员自己的团队记忆 AI 链接：
+          成员自己的 Amber AI 链接：
           {data.personal.enabled ? '已允许成员生成' : '已关闭'}，目前共{' '}
-          {data.personal.links} 条。成员在「团队记忆 → 接入 AI」里自己生成（bot
-          以成员本人身份读写团队记忆），管理员在「团队记忆 → 管理 → 成员 AI
+          {data.personal.links} 条。成员在「Amber → 接入 AI」里自己生成（bot
+          以成员本人身份读写 Amber），管理员在「Amber → 管理 → 成员 AI
           链接」里查看、停用或关闭。
         </p>
       ) : null}

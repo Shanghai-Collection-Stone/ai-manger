@@ -87,6 +87,18 @@ describe('图库向量不再存全 0', () => {
     expect(created.embedding).toEqual([]);
   });
 
+  it('入库时记录上传、生成与出片首尾帧的来源', async () => {
+    const { service, inserted } = createGallery({});
+    const file = { userId: 'u', tenantId: 't1', originalName: 'a.jpg', fileName: 'a.jpg', url: '/a.jpg' };
+    await service.createMany([
+      { ...file, source: 'upload', tags: ['我的素材'] },
+      file,
+      { ...file, tags: ['ai素材', '抖音探店人物首帧'] },
+      { ...file, source: 'upload', tags: ['探店连续生成尾帧'] },
+    ]);
+    expect(inserted.map(({ source }) => source)).toEqual(['upload', 'generated', 'video-frame', 'video-frame']);
+  });
+
   it('重建向量时拿到全 0 的图片不覆盖原向量，只写入有效向量', async () => {
     const valid = [0.1, 0.2, 0.3];
     const { service, bulk } = createGallery({ batch: [ZERO, valid] });

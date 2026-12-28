@@ -139,6 +139,7 @@ export class TenantMcpToolsService {
           scope: 'tenant',
           originalName: input.originalName,
           ...file,
+          source: 'upload',
           tags: input.tags,
           description: input.description,
         },
@@ -305,7 +306,7 @@ export class TenantMcpToolsService {
         name as TenantMcpDouyinToolName,
         raw,
       );
-    if (name.startsWith('memory_'))
+    if (name.startsWith('amber_'))
       return this.drive.execute(principal, name as TenantMcpDriveToolName, raw);
     const toolName = name as Exclude<
       TenantMcpToolName,
@@ -343,6 +344,19 @@ export class TenantMcpToolsService {
           principal,
           TENANT_MCP_TOOLS.image_upload.schema.parse(raw),
         );
+      case 'image_update_tags': {
+        const { imageId, addTags, removeTags } =
+          TENANT_MCP_TOOLS.image_update_tags.schema.parse(raw);
+        const image = await this.gallery.updateImageMeta({
+          id: imageId,
+          userId: principal.username,
+          tenantId: principal.tenantId,
+          addTags,
+          removeTags,
+        });
+        if (!image) throw new NotFoundException('MCP_IMAGE_NOT_FOUND');
+        return { image: this.imageView(image) };
+      }
       case 'library_list': {
         const input = TENANT_MCP_TOOLS.library_list.schema.parse(raw);
         const result = await this.libraries.list({

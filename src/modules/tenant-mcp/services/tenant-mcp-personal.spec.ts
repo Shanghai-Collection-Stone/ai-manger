@@ -9,9 +9,9 @@ import {
   TenantMcpService,
 } from './tenant-mcp.service.js';
 
-/** @description 全部团队记忆工具与其中只读的工具。 */
+/** @description 全部 Amber 工具与其中只读的工具。 */
 const DRIVE_TOOLS = Object.keys(TENANT_MCP_TOOL_META).filter((name) =>
-  name.startsWith('memory_'),
+  name.startsWith('amber_'),
 );
 const DRIVE_READ_TOOLS = DRIVE_TOOLS.filter(
   (name) =>
@@ -266,7 +266,7 @@ describe('成员个人网盘链接(谁生成用谁的)', () => {
     });
     const key = await service.createKey(tenantId, endpoint.id, boss, {
       name: 'bot',
-      permissions: ['memory_overview'],
+      permissions: ['amber_overview'],
     });
     await expect(auth(endpoint.url, key.secret)).resolves.toMatchObject({
       driveMemberId: boss._id.toHexString(),
@@ -282,11 +282,21 @@ describe('成员个人网盘链接(谁生成用谁的)', () => {
     );
   });
 
-  it('权限边界：超管不能生成个人链接，操作员不能管理，管理员不能跨租户', async () => {
+  it('权限边界：平台账号的链接只在平台空间有效且只开放 Amber 工具，归入某个租户后失效；操作员不能管理，管理员不能跨租户', async () => {
     const platform = await user('root', 'super_admin', undefined);
-    await expect(
-      service.personalCreate(platform, { name: 'x', access: 'read' }),
-    ).rejects.toThrow('MCP_PERSONAL_MEMBER_ONLY');
+    const link = await service.personalCreate(platform, {
+      name: 'x',
+      access: 'write',
+    });
+    const principal = await auth(link.url, link.secret);
+    expect(principal.tenantId).toBe('platform');
+    expect([...principal.permissions].sort()).toEqual([...DRIVE_TOOLS].sort());
+    await db
+      .collection('admin_users')
+      .updateOne({ _id: platform._id }, { $set: { tenantId } });
+    await expect(auth(link.url, link.secret)).rejects.toThrow(
+      'INVALID_MCP_CREDENTIALS',
+    );
     expect(() => service.personalAdminScope(zhang)).toThrow(
       'MCP_ADMIN_REQUIRED',
     );
@@ -298,5 +308,6 @@ describe('成员个人网盘链接(谁生成用谁的)', () => {
       'TENANT_ID_REQUIRED',
     );
     expect(service.personalAdminScope(platform, tenantId)).toBe(tenantId);
+    expect(service.personalAdminScope(platform, 'platform')).toBe('platform');
   });
 });

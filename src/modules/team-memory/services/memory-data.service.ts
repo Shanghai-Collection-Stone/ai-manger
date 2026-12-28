@@ -2,17 +2,23 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ObjectId, type Collection, type Db, type Document } from 'mongodb';
 import {
   MEMORY_DATA_TYPES,
+  type AmberLinkEntity,
   type MemoryDataCard,
   type MemoryDataType,
   type MemoryMetric,
 } from '../entities/team-memory.entity.js';
 import { businessTenantFilter } from '../../netdisk/services/drive-scope.js';
+import { escapeRegex } from '../../netdisk/services/drive-path.js';
 import { textOf } from '../team-memory.constants.js';
 
 type Row = Document;
 
 /** 一次最多解析的引用数 */
 const MAX_REFS = 30;
+/** 卡片全文（AI 读）最多字数 */
+const CONTENT_MAX = 8000;
+/** 引用搜索一页最多几条 */
+const SEARCH_MAX = 30;
 
 const TYPE_LABEL: Record<MemoryDataType, string> = {
   'douyin-topic': '抖音脚本',
@@ -20,7 +26,38 @@ const TYPE_LABEL: Record<MemoryDataType, string> = {
   'xhs-topic': '小红书选题',
   article: '文章库文章',
   video: '视频',
+  link: '网页',
+  knowledge: '知识',
 };
+
+/**
+ * @description 引用搜索的类别：图文（文章库）、视频（视频库与抖音作品）、网页（抓过的外网链接）、知识（引用知识模块的条目）
+ * @keyword-cn 引用类别
+ * @keyword-en reference-kind
+ */
+export const REFERENCE_KINDS = ['article', 'video', 'link', 'knowledge'] as const;
+export type ReferenceKind = (typeof REFERENCE_KINDS)[number];
+
+/**
+ * @description 引用搜索的一条候选（选好后在笔记里写 `![[data:<ref>]]`）
+ * @keyword-cn 引用候选
+ * @keyword-en reference-candidate
+ */
+export interface ReferenceCandidate {
+  ref: string;
+  type: MemoryDataType;
+  /** 来源中文名：文章库、视频库、抖音作品、网页、引用知识 */
+  source: string;
+  title: string;
+  owner?: string;
+  /** 已发布 / 未发布、时长、站点名…… */
+  status?: string;
+  excerpt?: string;
+  coverUrl?: string;
+  videoUrl?: string;
+  url?: string;
+  updatedAt?: string;
+}
 
 const DOUYIN_TOPIC_STATUS: Record<string, string> = {
   draft: '草稿',
@@ -117,6 +154,36 @@ function iso(value: unknown): string | undefined {
   return value instanceof Date ? value.toISOString() : undefined;
 }
 
+function timeOf(value: unknown): number {
+  return value instanceof Date ? value.getTime() : 0;
+}
+
+/**
+ * @description 全文（AI 读）：去掉首尾空白，超过 8000 字截断
+ * @keyword-cn 卡片全文
+ * @keyword-en card-content
+ */
+function contentOf(value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) return undefined;
+  const chars = [...text];
+  return chars.length > CONTENT_MAX
+    ? `${chars.slice(0, CONTENT_MAX).join('')}…（后面还有 ${chars.length - CONTENT_MAX} 字）`
+    : text;
+}
+
+/**
+ * @description 配图地址（只留字符串，最多 20 张）
+ * @keyword-cn 配图列表
+ * @keyword-en image-list
+ */
+function imagesOf(value: unknown): string[] | undefined {
+  const list = Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())).slice(0, 20)
+    : [];
+  return list.length ? list : undefined;
+}
+
 function excerptOf(value: unknown, max = 200): string | undefined {
   const text =
     typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -125,8 +192,8 @@ function excerptOf(value: unknown, max = 200): string | undefined {
 }
 
 /**
- * @description 团队记忆的业务数据引用：把 `douyin-topic/12`、`xhs-topic/8`、`douyin-work/<id>`、`article/5`、`video/7`
- *   解析成卡片（标题、归属人、状态、脚本或正文开头、成片地址、发布链接与最新表现数据）。只认同一租户的数据，
+ * @description Amber 笔记的数据引用：把 `douyin-topic/12`、`xhs-topic/8`、`douyin-work/<id>`、`article/5`、`video/7`、`link/<id>`、`knowledge/<id>`
+ *   解析成卡片（标题、归属人、状态、脚本或正文开头、成片地址、发布链接与最新表现数据；外网链接是抓下来的网页标题、简介、封面与正文；知识是引用知识的名称与内容）。只认同一租户的数据，
  *   成员之间能看到彼此作品的摘要（作品是团队一起归类的），看不到更多明细。
  * @keyword-cn 业务数据引用, 数据卡片
  * @keyword-en memory-data-refs, data-cards
@@ -141,6 +208,8 @@ export class MemoryDataService {
   private readonly articles: Collection<Row>;
   private readonly xhsStats: Collection<Row>;
   private readonly users: Collection<Row>;
+  private readonly links: Collection<AmberLinkEntity>;
+  private readonly knowledge: Collection<Row>;
 
   constructor(@Inject('DS_MONGO_DB') db: Db) {
     this.douyinTopics = db.collection('douyin_topics');
@@ -151,24 +220,205 @@ export class MemoryDataService {
     this.articles = db.collection('articles');
     this.xhsStats = db.collection('xhs_post_stats');
     this.users = db.collection('admin_users');
+    this.links = db.collection<AmberLinkEntity>('amber_links');
+    this.knowledge = db.collection('knowledge_items');
   }
 
   /**
    * @description 批量解析数据引用（去重，最多 30 个），不支持的写法返回 found=false 的卡片。
+   *   `full` 时带全文 `content` 与全部配图 `images`（AI 用 amber_data 读、界面点开看引用内容），笔记里的卡片不带。
    * @keyword-cn 批量解析数据引用
    * @keyword-en resolve-data-refs
    */
   async resolveMany(
     tenantId: string,
     refs: string[],
+    options: { full?: boolean } = {},
   ): Promise<MemoryDataCard[]> {
     const unique = [
-      ...new Set(refs.map((ref) => String(ref).trim()).filter(Boolean)),
+      ...new Set(
+        refs
+          .map((ref) => String(ref).trim().replace(/^data:/, ''))
+          .filter(Boolean),
+      ),
     ].slice(0, MAX_REFS);
     const owners = new Map<string, string | undefined>();
-    return Promise.all(
+    const cards = await Promise.all(
       unique.map((ref) => this.resolve(tenantId, ref, owners)),
     );
+    return options.full
+      ? cards
+      : cards.map(({ content: _content, images: _images, ...card }) => card);
+  }
+
+  /**
+   * @description 找可以引用的业务数据：图文（文章库文章）、视频（视频库视频与抖音发布作品）、网页（本空间抓过的外网链接）、知识（引用知识条目），
+   *   按更新时间从新到旧，keyword 搜标题（图文、网页和知识也搜正文 / 地址 / 内容）。只查本空间的数据。
+   * @keyword-cn 搜索可引用数据
+   * @keyword-en search-references
+   */
+  async searchReferences(
+    tenantId: string,
+    input: { kind: ReferenceKind; keyword?: string; limit?: number; offset?: number },
+  ): Promise<{ items: ReferenceCandidate[]; hasMore: boolean }> {
+    const limit = Math.min(Math.max(input.limit ?? 20, 1), SEARCH_MAX);
+    const offset = Math.min(Math.max(input.offset ?? 0, 0), 10_000);
+    const keyword = String(input.keyword ?? '').trim().slice(0, 100);
+    const like = keyword ? new RegExp(escapeRegex(keyword), 'i') : null;
+    const owners = new Map<string, string | undefined>();
+    const take = offset + limit + 1;
+    let rows: ReferenceCandidate[] = [];
+    if (input.kind === 'article') {
+      const articles = await this.articles
+        .find(
+          {
+            ...businessTenantFilter(tenantId),
+            ...(like ? { $or: [{ title: like }, { text: like }] } : {}),
+          },
+          {
+            projection: { id: 1, title: 1, text: 1, imageUrls: 1, publishStatus: 1, userId: 1, updatedAt: 1 },
+          },
+        )
+        .sort({ updatedAt: -1, id: -1 })
+        .skip(offset)
+        .limit(limit + 1)
+        .toArray();
+      rows = await Promise.all(
+        articles.map(async (article) => ({
+          ref: `article/${String(article.id)}`,
+          type: 'article' as const,
+          source: '文章库',
+          title: String(article.title ?? '') || '（无标题）',
+          owner: await this.ownerName(tenantId, article.userId, owners),
+          status: article.publishStatus === 'published' ? '已发布' : '未发布',
+          excerpt: excerptOf(article.text, 80),
+          coverUrl: Array.isArray(article.imageUrls)
+            ? (article.imageUrls[0] as string)
+            : undefined,
+          updatedAt: iso(article.updatedAt),
+        })),
+      );
+      return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+    }
+    if (input.kind === 'knowledge') {
+      const items = await this.knowledge
+        .find(
+          {
+            ...businessTenantFilter(tenantId),
+            ...(like ? { $or: [{ name: like }, { content: like }] } : {}),
+          },
+          { projection: { name: 1, content: 1, createdBy: 1, updatedAt: 1 } },
+        )
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip(offset)
+        .limit(limit + 1)
+        .toArray();
+      rows = await Promise.all(
+        items.map(async (item) => ({
+          ref: `knowledge/${String(item._id)}`,
+          type: 'knowledge' as const,
+          source: '引用知识',
+          title: String(item.name ?? '') || '（未命名知识）',
+          owner: await this.ownerName(tenantId, item.createdBy, owners),
+          excerpt: excerptOf(item.content, 80),
+          updatedAt: iso(item.updatedAt),
+        })),
+      );
+      return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+    }
+    if (input.kind === 'link') {
+      const links = await this.links
+        .find({
+          tenantId,
+          ...(like
+            ? { $or: [{ title: like }, { url: like }, { siteName: like }, { description: like }] }
+            : {}),
+        })
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip(offset)
+        .limit(limit + 1)
+        .toArray();
+      rows = await Promise.all(
+        links.map(async (link) => ({
+          ref: `link/${link._id.toHexString()}`,
+          type: 'link' as const,
+          source: '网页',
+          title: link.title || link.url,
+          owner: await this.ownerName(tenantId, link.createdBy, owners),
+          status: link.fetchError ? '抓取失败' : link.siteName || undefined,
+          excerpt: excerptOf(link.description || link.text, 80),
+          coverUrl: link.coverUrl,
+          url: link.url,
+          updatedAt: iso(link.updatedAt),
+        })),
+      );
+      return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+    }
+    // 视频：视频库与抖音作品两边各取到 offset+limit+1 条，合在一起按更新时间排
+    const [videos, works] = await Promise.all([
+      this.videos
+        .find(
+          {
+            ...businessTenantFilter(tenantId),
+            ...(like ? { $or: [{ name: like }, { note: like }, { topicTitle: like }] } : {}),
+          },
+          { projection: { id: 1, name: 1, note: 1, url: 1, coverUrl: 1, durationMs: 1, userId: 1, updatedAt: 1 } },
+        )
+        .sort({ updatedAt: -1, id: -1 })
+        .limit(take)
+        .toArray(),
+      this.works
+        .find(
+          {
+            ...businessTenantFilter(tenantId),
+            ...(like ? { $or: [{ title: like }, { description: like }] } : {}),
+          },
+          { projection: { title: 1, description: 1, videoUrl: 1, coverUrl: 1, status: 1, userId: 1, updatedAt: 1 } },
+        )
+        .sort({ updatedAt: -1, _id: -1 })
+        .limit(take)
+        .toArray(),
+    ]);
+    const merged = [
+      ...videos.map((video) => ({ at: video.updatedAt, video })),
+      ...works.map((work) => ({ at: work.updatedAt, work })),
+    ]
+      .sort((a, b) => timeOf(b.at) - timeOf(a.at))
+      .slice(offset, offset + limit + 1);
+    rows = await Promise.all(
+      merged.map(async (entry) => {
+        if ('video' in entry) {
+          const video = entry.video;
+          const seconds = Number(video.durationMs) > 0 ? Math.round(Number(video.durationMs) / 1000) : 0;
+          return {
+            ref: `video/${String(video.id)}`,
+            type: 'video' as const,
+            source: '视频库',
+            title: String(video.name ?? '') || '（未命名视频）',
+            owner: await this.ownerName(tenantId, video.userId, owners),
+            status: seconds ? `${seconds} 秒` : undefined,
+            excerpt: excerptOf(video.note, 80),
+            coverUrl: typeof video.coverUrl === 'string' ? video.coverUrl : undefined,
+            videoUrl: typeof video.url === 'string' ? video.url : undefined,
+            updatedAt: iso(video.updatedAt),
+          };
+        }
+        const work = entry.work;
+        return {
+          ref: `douyin-work/${String(work._id)}`,
+          type: 'douyin-work' as const,
+          source: '抖音作品',
+          title: String(work.title ?? '') || '（无标题作品）',
+          owner: await this.ownerName(tenantId, work.userId, owners),
+          status: work.status === 'published' ? '已发布' : '待发布',
+          excerpt: excerptOf(work.description, 80),
+          coverUrl: typeof work.coverUrl === 'string' && work.coverUrl ? work.coverUrl : undefined,
+          videoUrl: typeof work.videoUrl === 'string' && work.videoUrl ? work.videoUrl : undefined,
+          updatedAt: iso(work.updatedAt),
+        };
+      }),
+    );
+    return { items: rows.slice(0, limit), hasMore: rows.length > limit };
   }
 
   /**
@@ -305,7 +555,60 @@ export class MemoryDataService {
         return numericOk ? this.articleCard(tenantId, numeric, owners) : null;
       case 'video':
         return numericOk ? this.videoCard(tenantId, numeric, owners) : null;
+      case 'link':
+        return ObjectId.isValid(id) && id.length === 24
+          ? this.linkCard(tenantId, id, owners)
+          : null;
+      case 'knowledge':
+        return ObjectId.isValid(id) && id.length === 24
+          ? this.knowledgeCard(tenantId, id, owners)
+          : null;
     }
+  }
+
+  private async linkCard(
+    tenantId: string,
+    id: string,
+    owners: Map<string, string | undefined>,
+  ): Promise<Partial<MemoryDataCard> | null> {
+    const link = await this.links.findOne({ tenantId, _id: new ObjectId(id) });
+    if (!link) return null;
+    return {
+      title: link.title || link.url,
+      owner: await this.ownerName(tenantId, link.createdBy, owners),
+      status: link.fetchError ? '抓取失败' : link.siteName || undefined,
+      excerpt: excerptOf(link.description || link.text) ??
+        (link.fetchError ? `没抓到网页内容（${link.fetchError}），点开看原网页` : undefined),
+      ...(link.videoUrl ? { videoUrl: link.videoUrl } : {}),
+      ...(link.coverUrl ? { coverUrl: link.coverUrl } : {}),
+      link: link.url,
+      url: link.url,
+      updatedAt: iso(link.fetchedAt),
+      content: contentOf(
+        [link.description && link.description !== link.text ? link.description : '', link.text]
+          .filter(Boolean)
+          .join('\n\n'),
+      ),
+    };
+  }
+
+  private async knowledgeCard(
+    tenantId: string,
+    id: string,
+    owners: Map<string, string | undefined>,
+  ): Promise<Partial<MemoryDataCard> | null> {
+    const item = await this.knowledge.findOne({
+      ...businessTenantFilter(tenantId),
+      _id: new ObjectId(id),
+    });
+    if (!item) return null;
+    return {
+      title: String(item.name ?? ''),
+      owner: await this.ownerName(tenantId, item.createdBy, owners),
+      excerpt: excerptOf(item.content),
+      content: contentOf(item.content),
+      updatedAt: iso(item.updatedAt),
+    };
   }
 
   private async douyinTopicCard(
@@ -343,6 +646,7 @@ export class MemoryDataService {
               : (DOUYIN_TOPIC_STATUS[String(topic.status)] ??
                 String(topic.status ?? '')),
       excerpt: excerptOf(script),
+      content: contentOf(script),
       ...(video
         ? {
             videoUrl: typeof video.url === 'string' ? video.url : undefined,
@@ -381,6 +685,7 @@ export class MemoryDataService {
       owner: await this.ownerName(tenantId, work.userId, owners),
       status: work.status === 'published' ? '已发布' : '待发布',
       excerpt: excerptOf(work.description),
+      content: contentOf(work.description),
       videoUrl:
         typeof work.videoUrl === 'string' && work.videoUrl
           ? work.videoUrl
@@ -421,6 +726,8 @@ export class MemoryDataService {
             : (XHS_TOPIC_STATUS[String(topic.status)] ??
               String(topic.status ?? '')),
       excerpt: excerptOf(draft?.body),
+      content: contentOf(draft?.body),
+      images: imagesOf(draft?.images),
       coverUrl: Array.isArray(draft?.images)
         ? (draft.images[0] as string)
         : undefined,
@@ -452,6 +759,8 @@ export class MemoryDataService {
       owner: await this.ownerName(tenantId, article.userId, owners),
       status: article.publishStatus === 'published' ? '已发布' : '未发布',
       excerpt: excerptOf(article.text),
+      content: contentOf(article.text),
+      images: imagesOf(article.imageUrls),
       coverUrl: Array.isArray(article.imageUrls)
         ? (article.imageUrls[0] as string)
         : undefined,
@@ -483,6 +792,7 @@ export class MemoryDataService {
       owner: await this.ownerName(tenantId, video.userId, owners),
       status: seconds ? `${seconds} 秒` : undefined,
       excerpt: excerptOf(video.note),
+      content: contentOf(video.note),
       videoUrl: typeof video.url === 'string' ? video.url : undefined,
       coverUrl: typeof video.coverUrl === 'string' ? video.coverUrl : undefined,
       updatedAt: iso(video.updatedAt),

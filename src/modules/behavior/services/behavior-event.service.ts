@@ -256,7 +256,7 @@ export class BehaviorEventService {
   }
 
   /**
-   * @description 本人某一路来源在游标之后的事件条数（团队记忆判断偏好笔记要不要重新总结）。
+   * @description 本人某一路来源在游标之后的事件条数（Amber 判断偏好笔记要不要重新总结）。
    * @keyword-cn 本人新事件数
    * @keyword-en count-my-new-events
    */
@@ -275,7 +275,7 @@ export class BehaviorEventService {
   }
 
   /**
-   * @description 某租户某段时间以来有这些类型事件的成员（团队记忆挑要总结偏好的人）。
+   * @description 某租户某段时间以来有这些类型事件的成员（Amber 挑要总结偏好的人）。
    * @keyword-cn 近期有事件的成员
    * @keyword-en users-with-recent-events
    */

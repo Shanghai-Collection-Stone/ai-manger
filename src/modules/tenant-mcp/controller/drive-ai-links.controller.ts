@@ -17,14 +17,12 @@ import { AdminAuthGuard } from '../../admin/guards/admin-auth.guard.js';
 import { AdminPoliciesGuard } from '../../admin/guards/policies.guard.js';
 import { RequirePermission } from '../../admin/decorators/require-permission.decorator.js';
 import type { AdminRequest } from '../../admin/types/admin-request.types.js';
+import { SCOPE_PARAM_PATTERN } from '../../netdisk/services/drive-scope.js';
 import { TenantMcpService } from '../services/tenant-mcp.service.js';
 
-/** @description 平台超管指定租户(只对管理接口有意义；成员接口按登录用户所属租户)。 */
+/** @description 平台超管指定租户或平台自己的空间 `platform`(只对管理接口有意义；成员接口按登录用户所属租户)。 */
 const tenant = {
-  tenantId: z
-    .string()
-    .regex(/^[a-f\d]{24}$/i)
-    .optional(),
+  tenantId: z.string().regex(SCOPE_PARAM_PATTERN).optional(),
 };
 
 /**
@@ -66,11 +64,11 @@ function parse<T>(schema: ZodType<T>, value: unknown): T {
 /**
  * @description 团队网盘「接入 AI」接口：谁生成用谁的。成员在网盘界面生成自己的 MCP 链接(身份固定是本人，只开放网盘工具)；
  *   租户管理员查看全租户成员的链接(看不到密钥)、停用/删除某条，或关掉「允许成员生成」总开关。
- *   挂在 `api/v2/drive/ai-links` 下给网盘界面用，实现放在 tenant-mcp 模块(网盘模块不反向依赖 MCP)。
+ *   挂在 `api/v2/amber/ai-links` 下(旧前缀 `api/v2/drive/ai-links` 留给已发出的桌面端)给网盘界面用，实现放在 tenant-mcp 模块(网盘模块不反向依赖 MCP)。
  * @keyword-cn 网盘AI链接接口, 个人MCP链接
  * @keyword-en drive-ai-links-controller, personal-mcp-link
  */
-@Controller('api/v2/drive/ai-links')
+@Controller(['api/v2/amber/ai-links', 'api/v2/drive/ai-links'])
 @UseGuards(AdminAuthGuard, AdminPoliciesGuard)
 export class DriveAiLinksController {
   constructor(private readonly service: TenantMcpService) {}

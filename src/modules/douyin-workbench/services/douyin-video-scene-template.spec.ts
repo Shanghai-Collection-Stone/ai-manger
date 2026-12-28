@@ -23,6 +23,18 @@ import {
 } from './douyin-video-scene-template.js';
 import { DouyinVideoSceneService } from './douyin-video-scene.service.js';
 
+// 这里测的是排版引擎、预设模板与内置风格本身，按全部启用跑（目录里没有启用清单就是全部启用）；
+// 启用清单与默认的上下模板见 douyin-video-scene-top-bottom.spec.ts
+jest.mock('./douyin-video-scene-availability.js', () => {
+  const actual = jest.requireActual<
+    typeof import('./douyin-video-scene-availability.js')
+  >('./douyin-video-scene-availability.js');
+  return {
+    ...actual,
+    sceneAvailability: () => actual.sceneAvailability('/no-such-dir'),
+  };
+});
+
 /**
  * @description 一份最小的合法配方（只给名字、描述和少量字段，其余靠默认补）。
  * @keyword-cn 最小配方, 测试模板
@@ -246,7 +258,8 @@ describe('预设版式模板配方', () => {
       const labels = grid.filter((layer) => panels.some((panel) => layer.start === panel.delay + 0.45));
       expect(labels).toHaveLength(3);
     }
-  });
+    // 每份模板排四种版式，模板多了 5 秒不够
+  }, 60000);
 });
 
 describe('按预设模板排版', () => {
@@ -373,6 +386,6 @@ describe('按预设模板排版', () => {
     const list = service.listTemplates();
     expect(list.length).toBeGreaterThanOrEqual(5);
     expect(list.find((item) => item.id === 'bold-poster')).toMatchObject({ name: '撞色海报', base: 'pop' });
-    expect(Object.keys(list[0]).sort()).toEqual(['base', 'description', 'id', 'name', 'suits']);
+    expect(Object.keys(list[0]).sort()).toEqual(['base', 'description', 'id', 'name', 'pageOnly', 'suits']);
   });
 });

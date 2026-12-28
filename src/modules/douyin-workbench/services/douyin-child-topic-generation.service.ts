@@ -22,7 +22,7 @@ import { WORKFLOW_NODES } from '../../workflow-model/entities/workflow-model.ent
 import { KnowledgeService } from '../../knowledge/services/knowledge.service.js';
 import { MemoryPreferenceService } from '../../team-memory/services/memory-preference.service.js';
 import {
-  loadSceneTemplates,
+  pickableSceneTemplates,
   sceneTemplateCatalog,
   type DouyinSceneTemplate,
 } from './douyin-video-scene-template.js';
@@ -442,7 +442,7 @@ export class DouyinChildTopicGenerationService {
     // 统一流程从脚本开始：仍写创作脚本正文（后面拆台词、配画面），但不按探店写、不提门店
     const scriptFirst = storeVisit && input.start === 'script';
     // 探店两种起点都在规划时把预设版式模板清单交给模型，每条看有没有合适的（从门店开始按门店品类与氛围挑，从脚本开始按题材挑）
-    const templates = storeVisit ? loadSceneTemplates() : [];
+    const templates = storeVisit ? pickableSceneTemplates() : [];
     const brief = this.buildSystemPrompt({
       storeVisit,
       scriptFirst,
@@ -456,7 +456,7 @@ export class DouyinChildTopicGenerationService {
         context.knowledgeIds,
         scope,
       ),
-      // 成员的个人偏好（团队记忆「偏好/脚本选择」「偏好/编辑习惯」，本人可关）
+      // 成员的个人偏好（Amber「偏好/脚本选择」「偏好/编辑习惯」，本人可关）
       preferences: await this.preferences?.promptSection(scope, [
         'script',
         'editing',

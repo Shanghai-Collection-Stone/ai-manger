@@ -401,7 +401,7 @@ describe('密钥的网盘身份：谁生成用谁的', () => {
     const f = fixture();
     const plain = await f.service.createKey(f.tenantId, f.endpointId, f.owner, {
       name: 'bot',
-      permissions: ['memory_overview'],
+      permissions: ['amber_overview'],
     });
     const stored = f.keys.insertOne.mock.calls[0][0];
     expect(stored).not.toHaveProperty('driveMemberId');
@@ -411,7 +411,7 @@ describe('密钥的网盘身份：谁生成用谁的', () => {
       await f.service.authenticate(f.endpointId, `Bearer ${plain.secret}`),
     ).toMatchObject({
       driveMemberId: f.owner._id.toHexString(),
-      permissions: ['memory_overview'],
+      permissions: ['amber_overview'],
     });
 
     const memberId = new ObjectId().toHexString();
@@ -477,8 +477,8 @@ describe('密钥的网盘身份：谁生成用谁的', () => {
         username: 'owner',
       }),
     ]);
-    expect(list.tools.filter((tool) => tool.group === '团队记忆')).toHaveLength(
-      22,
+    expect(list.tools.filter((tool) => tool.group === 'Amber')).toHaveLength(
+      27,
     );
   });
 });

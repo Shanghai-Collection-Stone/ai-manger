@@ -8,7 +8,7 @@ import {
 } from './drive-path.js';
 
 /**
- * @description 团队记忆笔记的纯函数：frontmatter 属性、`[[链接]]` / `![[嵌入]]` / `![[data:类型/ID]]` 数据引用、行内 #标签、
+ * @description Amber 笔记的纯函数：frontmatter 属性、`[[链接]]` / `![[嵌入]]` / `![[data:类型/ID]]` 数据引用、行内 #标签、
  *   局部替换、按标题追加与改写链接。所有解析都跳过代码块与行内代码，写法与 Obsidian 保持一致，导出到 Obsidian 能直接打开。
  * @keyword-cn 记忆笔记解析, 双链, frontmatter
  * @keyword-en memory-note-markdown, wikilink, frontmatter
@@ -114,7 +114,7 @@ export function ensureNotePath(path: string): string {
   if (extname(name) && driveKindOf(name) !== 'other')
     driveBadRequest(
       'NOTE_NOT_MARKDOWN',
-      `${path} 不是笔记（笔记以 .md 结尾）。图片、视频等附件用 memory_attach_* 上传`,
+      `${path} 不是笔记（笔记以 .md 结尾）。图片、视频等附件用 amber_attach_* 上传`,
     );
   return `${path}.md`;
 }
@@ -417,7 +417,7 @@ export function applyNoteEdits(
     if (!count)
       driveBadRequest(
         'NOTE_EDIT_NOT_FOUND',
-        `第 ${index + 1} 处修改的 oldText 在笔记里找不到。先用 memory_read 读最新内容，原样复制要改的那段（含空格和换行）`,
+        `第 ${index + 1} 处修改的 oldText 在笔记里找不到。先用 amber_read 读最新内容，原样复制要改的那段（含空格和换行）`,
       );
     if (count > 1)
       driveBadRequest(

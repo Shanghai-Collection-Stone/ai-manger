@@ -3,23 +3,24 @@
 ## 模块描述
 网盘模块(v2)，租户网盘的真实文件存储与文件/文件夹树 CRUD。`workspaceId` 为空=租户级网盘，非空=工作区内容(工作区也在网盘有内容)。真实二进制经 multer 落本地磁盘(`<cwd>/storage/netdisk/<tenantId>/<yyyy>/<mm>/<uuid.ext>`，可由 `NETDISK_STORAGE_DIR` 覆盖)。容量配额双层:租户根(`disk_roots`)+ 工作区(`workspaces.capacityBytes`，经 `WorkspaceService` 记账)。所有增删改自动埋点审计(`netdisk.*` 动作)。鉴权后台 JWT + CASL(subject `Netdisk`)，租户隔离。
 文件路径: `src/modules/netdisk`
-路由前缀: `api/v2/netdisk`(后台 REST)、`api/v2/drive`(团队记忆界面)、`api/drive/transfer`(团队记忆本地直传/下载，凭令牌访问)
+路由前缀: `api/v2/netdisk`(后台 REST)、`api/v2/amber`(Amber 界面)、`api/amber/transfer`(Amber 本地直传/下载，凭令牌访问)；改名前的 `api/v2/drive`、`api/drive/transfer` 保留为别名，给 0.4.2 及更早的桌面端和已签发的下载链接用
 环境变量: `NETDISK_STORAGE_DIR`(存储根)、`NETDISK_MAX_UPLOAD_BYTES`(后台 REST 单文件上限，默认 200MB)、`NETDISK_MAX_FILE_BYTES`(团队网盘单文件上限，默认 1GB)、`NETDISK_STORAGE_PROVIDER`(`auto`|`local`|`oss`，默认 auto：OSS 配齐用 OSS)、`NETDISK_TRANSFER_SECRET`(本地直传/下载令牌密钥，缺省用 `ADMIN_JWT_SECRET`)、`NETDISK_FETCH_ALLOW_PRIVATE`(仅开发测试：允许「从链接上传」访问内网)。
 已知限制: 后台 REST 的文件夹删除要求为空(不递归)；网盘为租户级资源，平台超管(无租户)不可直接操作，返回 `TENANT_CONTEXT_REQUIRED`。
 
-## 团队记忆(DriveService，原团队网盘)
+## Amber(DriveService，原团队网盘)
 
-在租户级网盘(`workspaceId` 为空)之上提供像 Obsidian 一样的团队记忆：markdown 笔记(双链、嵌入附件、YAML 属性、#标签、版本)、成员个人目录、检索与 MCP 读写，tenant-mcp 的 `memory_*` 工具全部调用这里(原 `drive_*` 工具已下线，迁移 `20261207000000-team-memory-notes.js` 把管理员密钥上的旧工具换成对应的新工具)。工作区内容不受影响。MCP 的身份是生成密钥的人(谁生成用谁的)：成员在网盘界面「接入 AI」里给自己生成个人链接，接口 `api/v2/drive/ai-links` 实现在 tenant-mcp 模块(见 `../tenant-mcp/module.md`)。
+在租户级网盘(`workspaceId` 为空)之上提供像 Obsidian 一样的 Amber：markdown 笔记(双链、嵌入附件、YAML 属性、#标签、版本)、成员个人目录、检索与 MCP 读写，tenant-mcp 的 `amber_*` 工具全部调用这里(原 `drive_*` 工具已下线，迁移 `20261207000000-team-memory-notes.js` 把管理员密钥上的旧工具换成对应的新工具)。工作区内容不受影响。MCP 的身份是生成密钥的人(谁生成用谁的)：成员在网盘界面「接入 AI」里给自己生成个人链接，接口 `api/v2/amber/ai-links` 实现在 tenant-mcp 模块(见 `../tenant-mcp/module.md`)。
 
-- **平台空间**：不属于任何租户的平台超管与平台运营也有一份团队记忆，空间 ID 是 `platform`(`PLATFORM_SCOPE`，见 `services/drive-scope.ts`)，团队记忆自己的数据(节点、标签、容量、版本、整理登记)按它存在 `tenantId` 字段；成员是不带租户的后台用户，管理员是平台超管。查业务数据(后台用户、行为记录、抖音、小红书、文章库、待办……)时换成「`tenantId` 缺失、null 或空串」，行为记录与计费按租户为空处理。平台空间没有成员 AI 链接(tenant-mcp 只给租户)。
+- **平台空间**：不属于任何租户的平台超管与平台运营也有一份 Amber，空间 ID 是 `platform`(`PLATFORM_SCOPE`，见 `services/drive-scope.ts`)，Amber 自己的数据(节点、标签、容量、版本、整理登记)按它存在 `tenantId` 字段；成员是不带租户的后台用户，管理员是平台超管。查业务数据(后台用户、行为记录、抖音、小红书、文章库、待办……)时换成「`tenantId` 缺失、null 或空串」，行为记录与计费按租户为空处理。平台空间没有成员 AI 链接(tenant-mcp 只给租户)。
 - **目录**：系统目录 `/成员`(`system: 'members'`)，每位在职成员一个个人目录 `/成员/<显示名>`(`system: 'home'`，`ownerUserId`=成员)，首次访问网盘时自动补齐(进程内 60 秒缓存，列 `/成员` 与总览时强制补齐)；显示名重名时依次用「显示名（用户名）」「显示名-ID 后 6 位」。已有同名根级普通文件夹「成员」会被收编为系统目录。
 - **节点新字段**(租户级)：`path` 完整路径(按路径寻址、前缀筛选)、`ownerUserId` 所在个人目录主人(子孙节点继承)、`system`、`kind` 文件类别、`tagIds`、`summary` 一句话摘要、`textExcerpt` 文本开头 2 万字(关键词搜索)、`storageProvider`(`local`|`oss`，缺失=本地旧数据)、`updatedBy`、`access`(`team` = 个人目录里设为团队，子孙继承)，笔记另有 `content`、`version`、`props`、`linkKey`、`aliasKeys`、`noteType`(见「记忆笔记」)。迁移 `20261130000000-netdisk-drive-paths.js` 为旧节点回填 `path` 与 `kind`；回填前先规整旧名称(斜杠、反斜杠、控制字符换下划线，去首尾空白)，同一目录下重名的保留名称原本规范的那个，其余改名为「名字 (1).扩展名」(网页端会看到新名字)。`disk_nodes` 上有部分唯一索引 `drive_path_unique`(`{tenantId,path}`，只管有 path 的节点)：并发建同一目录时后到的请求直接复用已有目录，并发写同一文件路径时后到的报 `DRIVE_PATH_EXISTS`。
-- **权限**：个人目录以外是团队区域，全员可写(网页端与 MCP 一样)；个人目录里默认只有主人可写，其他成员只读；主人或管理员可以把个人目录里的目录或笔记设为团队(`access: 'team'`，`PATCH access` / `memory_set_access`)，子孙(包括以后新建的)继承，全员可写；租户管理员/平台超管可写全部；系统目录本身不可改名、移动、删除，`/成员` 下不能直接新建内容。拒绝时报 `DRIVE_READ_ONLY` 并告诉对方归属与自己的可写目录。
+- **权限**：个人目录以外是团队区域，全员可写(网页端与 MCP 一样)；个人目录里默认只有主人可写，其他成员只读；主人或管理员可以把个人目录里的目录或笔记设为团队(`access: 'team'`，`PATCH access` / `amber_set_access`)，子孙(包括以后新建的)继承，全员可写；租户管理员/平台超管可写全部；系统目录本身不可改名、移动、删除，`/成员` 下不能直接新建内容。拒绝时报 `DRIVE_READ_ONLY` 并告诉对方归属与自己的可写目录。
 - **标签**：集合 `disk_tags`(租户共享词表，`{tenantId,key}` 唯一)。名称与别名按 NFKC + 小写 + 合并空白归一化；新建时有相近标签(包含或编辑距离 ≤1，单字不参与)默认不建、返回相近列表，传 force 才建；改名后旧名自动成为别名。文件计数实时聚合，不落库。标签可选；写入时不存在的标签自动建(`ensureNames`，说明「写笔记时自动建立的标签」)。笔记的标签来自正文(frontmatter `tags` + 正文 `#标签`)，附件的标签用 `updateMeta` 改。
 - **检索**：关键词搜文件名、摘要与笔记全文(带命中片段 `snippet`)，可叠加标签 all/any、路径前缀、成员、类别、笔记类型(`types`，即 frontmatter `type`)、更新时间 → `read` 读全文(带出链与反链) → `noteContext` 顺着双链展开 1–2 步。
 - **读取**：笔记从库里读，返回版本号、属性、出链、反链；其他文本按字符分段(最多读前 4MB)；图片用 sharp 生成最长边 1568 的 JPEG 缩略图；其他类型返回签名下载链接(默认 15 分钟)；附件也返回反链(哪些笔记嵌入了它)。
+- **文档文字**(`services/drive-doc-text.ts`，集合 `amber_doc_texts`)：PDF、docx、pptx、xlsx 存进来后在独立线程提取文字(≤50MB，60 秒超时，最多 20 万字)，前 2 万字进 `textExcerpt` 供搜索，`read` 分段返回 `content` 与 `document`(状态、页数、是否截断、没读到的原因)；以前上传的文件第一次读时补提取。扫描件(没有文字层)和旧版 .doc/.xls/.ppt 提取不了，会说明原因。删除文件时一并删掉。
 - **写入**：笔记见下面「记忆笔记」；其他文本 ≤1MB、base64 ≤10MB、从公网链接下载 ≤1GB(拦截内网/回环/链路本地/保留地址，连接时再校验 DNS 解析结果防重绑定，手动跟随最多 5 次跳转)、直传 ≤1GB。缺失上级目录自动创建；同名默认报错，`rename` 自动改名，`overwrite` 覆盖(不传标签则保留原标签，容量按差额记账，旧存储对象删除)。任何一步失败都会删掉这次写入的存储对象。
-- **直传会话**：集合 `disk_uploads`。`uploadBegin` 预检目标、标签与容量后签发上传目标：OSS 为 PostObject 表单(policy 锁死对象键与大小上限)，本地为 `PUT api/drive/transfer/upload/<令牌>`；客户端上传后 `uploadCommit` 用 HEAD/stat 核对实际大小再登记；登记失败(如同名冲突)时保留已上传的对象，换 `conflict` 再登记即可，不用重传。会话 2 小时有效，发起新上传时顺带清理过期会话及其对象。
+- **直传会话**：集合 `disk_uploads`。`uploadBegin` 预检目标、标签与容量后签发上传目标：OSS 为 PostObject 表单(policy 锁死对象键与大小上限)，本地为 `PUT api/amber/transfer/upload/<令牌>`；客户端上传后 `uploadCommit` 用 HEAD/stat 核对实际大小再登记；登记失败(如同名冲突)时保留已上传的对象，换 `conflict` 再登记即可，不用重传。会话 2 小时有效，发起新上传时顺带清理过期会话及其对象。
 - **存储**：`DriveStorageService` 按 `NETDISK_STORAGE_PROVIDER` 选本地或 OSS(复用 video-library 的 `OssStorageService`，drive 场景对象键 `<root>/drive/<tenant>/<yyyy>/<mm>/<uuid.ext>`)。本地令牌为 `base64url(载荷).HMAC-SHA256`，带有效期。后台 REST 下载 OSS 上的文件时 302 跳转到 5 分钟签名链接，删除时按存储位置删对象。
 - **后台 REST 兼容**：租户级节点的新建/上传同步写 `path`、`ownerUserId`、`kind`，按上面的规则拦截写入他人个人目录与 `/成员`，同名上传自动改名；重命名同名报 `NAME_CONFLICT`(409)并改写子孙路径；系统目录不可改名删除。
 
@@ -32,7 +33,7 @@
 - **写法**：`writeNote` 整篇写(已存在时不带 `baseVersion` 报 `NOTE_EXISTS`，带了且对不上报 `NOTE_VERSION_CONFLICT`)；`editNote` 查找替换(oldText 必须唯一，报 `NOTE_EDIT_NOT_FOUND` / `NOTE_EDIT_AMBIGUOUS`)；`appendNote` 追加到末尾或某个标题下(没有就建标题，笔记不存在时新建，冲突自动重试)；`updateMeta` 改笔记标签与摘要时改写 frontmatter。
 
 ### controller/drive.controller.ts
-团队记忆 REST 接口 `api/v2/drive`，给网页后台、独立页(`/pages/drive.html`)与桌面端「团队记忆」板块用；后台 JWT + CASL(`Netdisk`)，身份为登录用户(网页端规则)，平台超管用查询参数 `tenantId` 指定租户或平台自己的空间 `platform`(必须带)，不带租户的平台运营直接进平台空间，租户用户锁死本租户(`requestScope`)；`overview` 多返回 `platform`(是不是平台空间，界面据此隐藏「接入 AI」)；参数用 zod 严格校验，错误报 `DRIVE_INVALID_INPUT：…`。
+Amber REST 接口 `api/v2/amber`，给网页后台、独立页(`/pages/amber.html`)与桌面端「Amber」板块用；后台 JWT + CASL(`Netdisk`)，身份为登录用户(网页端规则)，平台超管用查询参数 `tenantId` 指定租户或平台自己的空间 `platform`(必须带)，不带租户的平台运营直接进平台空间，租户用户锁死本租户(`requestScope`)；`overview` 多返回 `platform`(是不是平台空间，界面据此隐藏「接入 AI」)；参数用 zod 严格校验，错误报 `DRIVE_INVALID_INPUT：…`。
 - GET `overview` / `list?path&depth` / `search?tags=a,b&match&path&owner&kinds&types&keyword` / `tags` / `read?path` / `link?path&inline=1` / `admin/stats`
 - GET `note/history?path` / `note/version?path&version` / `note/context?path&depth` / `note/deleted` / `suggest?query&notesOnly`(`[[` 补全，`linkText` 是推荐写法，重名时带路径) / `unresolved`(被链接但还没建的笔记)
 - POST `note`(整篇写，`baseVersion` 防覆盖) / `note/edit` / `note/append` / `note/restore` / `tags` / `tags/merge` / `tags/delete` / `text` / `import-url` / `uploads` / `uploads/:uploadId/commit` / `mkdir` / `move` / `remove`
@@ -40,10 +41,10 @@
 - 行为数据([behavior](../behavior/module.md))：GET `behavior`(采集开关 + 我近 30 天按来源统计，管理员另带团队汇总) / `behavior/events?source&limit`(只给本人) ，POST `behavior/clear`(清空本人)，PATCH `admin/behavior`(管理员开关全团队采集 `enabled` 与 AI 自动归类 `autoClassify`)
 - 同前缀下 team-memory 模块的 `TeamMemoryController` 另有 GET `data?refs=`(笔记里的业务数据卡片)、GET `automation`(AI 整理概况)、POST `admin/classify`(立即整理)，见 `../team-memory/module.md`
 - 管理接口(`admin/*`、`tags/merge`)要求租户管理员或平台超管；删除标签要求创建人或管理员且没有文件在用。
-- **关键词**: drive-controller, drive-rest, memory-notes-rest, admin-ui | keywords: 团队记忆控制器, 团队网盘控制器, 网盘接口参数
+- **关键词**: drive-controller, drive-rest, memory-notes-rest, admin-ui | keywords: Amber 控制器, 团队网盘控制器, 网盘接口参数
 
 ### services/drive.service.ts
-团队记忆服务：身份与系统目录、权限(团队区域 / 个人 / 设为团队)、路径解析、视图、配额审计、总览与标签、检索浏览、写入、记忆笔记(保存、链接、版本、恢复、相关笔记、补全)、直传会话、目录移动删除元数据，以及供后台 REST 复用的预处理。
+Amber 服务：身份与系统目录、权限(团队区域 / 个人 / 设为团队)、路径解析、视图、配额审计、总览与标签、检索浏览、写入、记忆笔记(保存、链接、版本、恢复、相关笔记、补全)、直传会话、目录移动删除元数据，以及供后台 REST 复用的预处理。
 - **关键词**: drive, team-memory, notes, wikilink, backlink, note-version, member-home, team-access, path-addressing, quota, upload-session, mcp
 - **函数**:
   - `resolveActor(tenantId,userId,channel)` — 按后台用户解析网盘操作者(须启用且属本空间或平台超管；平台空间的成员是不带租户的用户) | keywords: 解析网盘操作者, resolve-drive-actor
@@ -93,16 +94,16 @@
 - **函数**: `provider`、`maxFileBytes`、`newKey`、`localPath`、`writeBuffer`、`writeFromFile`、`read`、`stat`、`remove`、`downloadUrl`、`uploadTarget`、`ossTicket`、`signToken`、`verifyToken` | keywords: 网盘存储层, 签名下载链接, 签发上传目标, 传输令牌
 
 ### services/drive-scope.ts
-团队记忆空间(租户或平台自己)的换算纯函数。
-- **函数**: `PLATFORM_SCOPE`(`'platform'`)、`isPlatformScope`、`businessTenantOf`(平台空间 → null，给行为记录、计费、平台提示用)、`businessTenantFilter`(查业务数据的租户条件，平台空间匹配 `tenantId` 缺失/null/空串)、`memoryScopeOf`(业务侧租户为空 → 平台空间)、`userInScope`(后台用户属不属于这个空间)、`SCOPE_PARAM_PATTERN`(接口 `tenantId` 参数格式)、`requestScope`(登录用户 + 请求参数定空间，`drive.controller` 与 `team-memory.controller` 共用) | keywords: 平台团队记忆空间, 业务数据租户条件, 请求空间, platform-memory-scope, request-scope
+Amber 空间(租户或平台自己)的换算纯函数。
+- **函数**: `PLATFORM_SCOPE`(`'platform'`)、`isPlatformScope`、`businessTenantOf`(平台空间 → null，给行为记录、计费、平台提示用)、`businessTenantFilter`(查业务数据的租户条件，平台空间匹配 `tenantId` 缺失/null/空串)、`memoryScopeOf`(业务侧租户为空 → 平台空间)、`userInScope`(后台用户属不属于这个空间)、`SCOPE_PARAM_PATTERN`(接口 `tenantId` 参数格式)、`requestScope`(登录用户 + 请求参数定空间，`drive.controller` 与 `team-memory.controller` 共用) | keywords: 平台 Amber 空间, 业务数据租户条件, 请求空间, platform-memory-scope, request-scope
 
 ### services/drive-path.ts
 网盘路径、文件名、文件类别与标签名的纯函数。
 - **函数**: `driveBadRequest`(`CODE：说明` 格式报错)、`validateDriveName`、`normalizeDrivePath`、`splitDrivePath`、`joinDrivePath`、`parentOfDrivePath`、`escapeRegex`、`drivePathPrefixRegex`、`driveRenameCandidate`、`driveMimeOf`、`driveKindOf`、`isDriveTextKind`、`normalizeTagKey`、`validateTagName`、`levenshtein`、`tagKeysSimilar` | keywords: 规整网盘路径, 推断文件类别, 标签归一化, 标签相近
 
 ### services/drive-fetch.ts
-「从链接上传」的安全下载：地址校验、禁止地址段、连接时 DNS 校验、手动跳转、按字节上限写临时文件。
-- **函数**: `isBlockedAddress`、`validateDownloadUrl`、`downloadToTempFile` | keywords: 防SSRF, 安全下载, ssrf-guard, download-to-temp-file
+「从链接上传」与 Amber 抓取外网链接共用的安全下载：地址校验、禁止地址段、连接时 DNS 校验、手动跳转(`openSafely` 每一跳都重新校验)、按字节上限写临时文件；`fetchWebPage` 读网页正文(浏览器风格请求头，非文本类型不读正文，文本超过上限截断不报错)，给 team-memory 的 `AmberLinkService` 用。
+- **函数**: `isBlockedAddress`、`validateDownloadUrl`、`downloadToTempFile`、`fetchWebPage` | keywords: 防SSRF, 安全下载, 抓取网页, ssrf-guard, download-to-temp-file, fetch-web-page
 
 ### controller/drive-transfer.controller.ts
 本地存储模式的直传(`PUT upload/:token`，原始字节，`Content-Type: application/octet-stream`)与下载(`GET download/:token`)。不走后台登录态，凭令牌访问。

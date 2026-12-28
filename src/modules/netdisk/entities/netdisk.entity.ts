@@ -192,7 +192,7 @@ export interface DiskTagEntity {
 }
 
 /**
- * @description 网盘直传会话：`memory_attach_begin` 创建，客户端把文件传到签名地址后 `memory_attach_commit` 登记成节点
+ * @description 网盘直传会话：`amber_attach_begin` 创建，客户端把文件传到签名地址后 `amber_attach_commit` 登记成节点
  * @keyword-en disk upload session entity
  * @keyword-cn 网盘直传会话
  */

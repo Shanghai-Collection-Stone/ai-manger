@@ -148,7 +148,9 @@ const sanitizeFinanceAgentMessages = (messages = []) =>
  */
 const readAdminActiveTab = () => {
   if (typeof window === 'undefined') return '';
-  return toText(window.localStorage.getItem(ADMIN_ACTIVE_TAB_KEY)).trim();
+  const saved = toText(window.localStorage.getItem(ADMIN_ACTIVE_TAB_KEY)).trim();
+  // 团队记忆改名 Amber 前这个 Tab 叫 drive
+  return saved === 'drive' ? 'amber' : saved;
 };
 
 /**
@@ -362,7 +364,7 @@ const ALL_TABS = [
   { id: 'tenant_join', label: '入驻审批', adminOnly: true },
   { id: 'member_credits', label: '成员 Credit', adminOnly: true },
   { id: 'ops_reports', label: '运维上报', adminOnly: true },
-  { id: 'drive', label: '团队记忆', adminOnly: true },
+  { id: 'amber', label: 'Amber', adminOnly: true },
   { id: 'tenant_mcp', label: 'MCP 接入', adminOnly: true },
   { id: 'aliyun_settings', label: '阿里云配置', platformOnly: true },
   { id: 'mail_settings', label: '发信邮箱', platformOnly: true },
@@ -477,6 +479,15 @@ const AdminApp = () => {
   });
   /** 推送配置(每作用域一份) | @keyword-en finance push config single */
   const [financePushConfig, setFinancePushConfig] = useState(null);
+  /** AI 财务官开通状态(财务系统里的租户绑定) | @keyword-cn AI财务官开通状态 | @keyword-en finance activation state */
+  const [financeActivation, setFinanceActivation] = useState({
+    loading: false,
+    data: null,
+    error: '',
+  });
+  /** 授权开通 / 解除授权进行中 | @keyword-en finance activation pending */
+  const [financeActivationPending, setFinanceActivationPending] =
+    useState(false);
   /** 推送类按钮 loading(test/save 全局,run 记录当前正在 run 的 name) | @keyword-en finance push pending flags */
   const [financePushPending, setFinancePushPending] = useState({
     test: false,
@@ -794,6 +805,8 @@ const AdminApp = () => {
         });
         const pushConfig = fp?.config || null;
         setFinancePushConfig(pushConfig);
+        // AI 财务官开通状态只对具体租户有意义(平台账号没有财务租户)
+        if (meRes?.tenantId) void refreshFinanceActivation();
         // 默认选中第一个 binding(useEffect 会再按当前 financeSubTab 同步覆盖)
         const firstName = bindingList[0]?.name || '';
         setFinanceSelectedName(firstName);
@@ -1608,25 +1621,85 @@ const AdminApp = () => {
   };
 
   /**
-   * @description 保存全局推送配置(每作用域一份,含 webhook 外部租户映射)
-   * @keyword-en submit finance push config
+   * @description 查询 AI 财务官开通状态(财务系统连不上时只显示错误,不影响推送配置)
+   * @keyword-cn AI财务官开通状态
+   * @keyword-en refresh finance activation status
    */
-  const onSubmitFinancePushConfig = async () => {
-    const baseUrl = toText(forms.financePush.baseUrl).trim();
-    const apiKey = toText(forms.financePush.apiKey).trim();
-    const externalTenantId = toText(forms.financePush.externalTenantId).trim();
-    if (!baseUrl || !apiKey) throw new Error('baseUrl 和 apiKey 必填');
-    setFinancePushPending((prev) => ({ ...prev, save: true }));
+  const refreshFinanceActivation = async () => {
+    setFinanceActivation((prev) => ({ ...prev, loading: true, error: '' }));
     try {
-      const res = await adminApi.upsertFinancePushConfig({
-        baseUrl,
-        apiKey,
-        externalTenantId,
+      const res = await adminApi.getFinanceActivation();
+      setFinanceActivation({
+        loading: false,
+        data: res.activation || null,
+        error: '',
       });
-      setFinancePushConfig(res.config);
-      setNotice('推送配置已保存');
+    } catch (err) {
+      setFinanceActivation({
+        loading: false,
+        data: null,
+        error: err.message || String(err),
+      });
+    }
+  };
+
+  /**
+   * @description 授权开通 AI 财务官:回调财务系统建立租户绑定;财务系统新签的推送 Key 已由后端写进推送配置,这里同步表单
+   * @keyword-cn 授权开通AI财务官
+   * @keyword-en activate finance
+   */
+  const onActivateFinance = async () => {
+    setFinanceActivationPending(true);
+    try {
+      const res = await adminApi.activateFinance();
+      const config = res.config || null;
+      setFinancePushConfig(config);
+      if (config) {
+        setForms((prev) => ({
+          ...prev,
+          financePush: {
+            baseUrl: config.baseUrl || '',
+            apiKey: config.apiKey || '',
+            externalTenantId: config.externalTenantId || '',
+          },
+        }));
+      }
+      const tenantName = res.result?.tenant?.name || '';
+      setNotice(
+        res.result?.pushConfigUpdated
+          ? `AI 财务官已开通(财务租户「${tenantName}」),推送配置已自动更新`
+          : `AI 财务官已开通(财务租户「${tenantName}」)`,
+      );
+      await refreshFinanceActivation();
+    } catch (err) {
+      setError(err.message || String(err));
     } finally {
-      setFinancePushPending((prev) => ({ ...prev, save: false }));
+      setFinanceActivationPending(false);
+    }
+  };
+
+  /**
+   * @description 解除 AI 财务官授权(成员不能再登录财务系统;推送配置与数据推送不受影响)
+   * @keyword-cn 解除AI财务官授权
+   * @keyword-en revoke finance activation
+   */
+  const onRevokeFinanceActivation = async () => {
+    if (
+      !window.confirm(
+        '解除后，本租户成员将不能再用指挥官账号登录 AI 财务官（已登录的会话最长 7 天后失效）。数据推送不受影响。确定解除？',
+      )
+    ) {
+      return;
+    }
+    setFinanceActivationPending(true);
+    try {
+      await adminApi.revokeFinanceActivation();
+      setNotice('已解除 AI 财务官授权');
+      await refreshFinanceActivation();
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setFinanceActivationPending(false);
     }
   };
 
@@ -5591,8 +5664,8 @@ const AdminApp = () => {
           <TenantMcpPanel currentRole={currentRole} tenants={tenants} onNotice={setNotice} onError={setError} />
         ) : null}
 
-        {/* 团队记忆（原团队网盘：笔记、成员目录、标签、容量与用量管理） | @keyword-en team memory tab, team drive tab */}
-        {activeTab === 'drive' ? <DrivePanel currentRole={currentRole} tenants={tenants} /> : null}
+        {/* Amber（原团队网盘：笔记、成员目录、标签、容量与用量管理） | @keyword-en team memory tab, team drive tab */}
+        {activeTab === 'amber' ? <DrivePanel currentRole={currentRole} tenants={tenants} /> : null}
 
         {/* 抖音预设人物（人设 / 音色 / AI 三视图形象图，供工作台按脚本选用） | @keyword-en douyin persona tab */}
         {activeTab === 'douyin_personas' ? (
@@ -5665,7 +5738,6 @@ const AdminApp = () => {
                 FINANCE_KINDS.find((k) => k.id === financeSubTab) ||
                 FINANCE_KINDS[0];
               const bindingForm = forms.financeBinding;
-              const pushForm = forms.financePush;
               const currentBinding = financeBindings.find(
                 (b) => b.name === currentKind.id,
               );
@@ -5676,9 +5748,7 @@ const AdminApp = () => {
                 loading: false,
               };
               const pushConfig = financePushConfig;
-              const canTest =
-                !!toText(pushForm.baseUrl).trim() &&
-                !!toText(pushForm.apiKey).trim();
+              const canTest = !!pushConfig?.apiKeyReady;
               const isRunning = financePushPending.run === currentKind.id;
               const canRun =
                 !!pushConfig &&
@@ -5702,6 +5772,120 @@ const AdminApp = () => {
               return (
                 <>
                   <div className="space-y-4 pb-8">
+                    {/* AI 财务官授权开通(本租户 ↔ 财务租户绑定;只对具体租户显示) | @keyword-cn AI财务官授权开通 | @keyword-en finance activation card */}
+                    {me?.tenantId
+                      ? (() => {
+                          const activation = financeActivation.data;
+                          const state = financeActivation.loading
+                            ? 'loading'
+                            : financeActivation.error
+                              ? 'error'
+                              : activation?.status || 'none';
+                          const canManage = hasAdminFullAccess(me?.role);
+                          const badge = {
+                            loading: ['查询中…', 'bg-slate-100 text-slate-500'],
+                            error: ['状态未知', 'bg-amber-50 text-amber-700'],
+                            none: ['未开通', 'bg-slate-100 text-slate-600'],
+                            active: [
+                              '已开通',
+                              'bg-emerald-50 text-emerald-700',
+                            ],
+                            revoked: ['已解除授权', 'bg-rose-50 text-rose-700'],
+                          }[state] || ['未开通', 'bg-slate-100 text-slate-600'];
+                          let description = '';
+                          if (state === 'loading') {
+                            description = '正在向财务系统查询开通状态…';
+                          } else if (state === 'error') {
+                            description = financeActivation.error;
+                          } else if (state === 'active') {
+                            const t = activation?.tenant;
+                            const when = activation?.updatedAt
+                              ? new Date(activation.updatedAt).toLocaleString()
+                              : '';
+                            description = `已绑定财务租户「${t?.name || '-'}」(${t?.id || '-'})${
+                              activation?.boundByName
+                                ? ` · ${activation.boundByName}${when ? ` 于 ${when}` : ''} 授权`
+                                : ''
+                            }。本租户成员可以用指挥官账号登录 AI 财务官。${
+                              activation?.serviceTokenReady === false
+                                ? '财务系统还没领到同步令牌,点「同步」暂时用不了:用租户管理员账号登录一次 AI 财务官即可自动补领。'
+                                : ''
+                            }`;
+                          } else if (state === 'revoked') {
+                            description =
+                              '成员已不能登录 AI 财务官;重新开通会恢复原来的财务租户。数据推送不受影响。';
+                          } else {
+                            description = pushConfig?.apiKeyReady
+                              ? '开通后本租户成员可以用指挥官账号登录 AI 财务官。已有推送配置,开通时会核对其中的 API Key 并沿用对应的财务租户。'
+                              : '开通后本租户成员可以用指挥官账号登录 AI 财务官。会为本租户新开一个财务租户,并自动配好数据推送。';
+                          }
+                          return (
+                            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-semibold text-slate-900">
+                                    AI 财务官
+                                  </span>
+                                  <span
+                                    className={
+                                      'text-xs px-2 py-0.5 rounded ' + badge[1]
+                                    }
+                                  >
+                                    {badge[0]}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-500 break-all">
+                                  {description}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {state === 'error' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => refreshFinanceActivation()}
+                                    className="px-3 py-1.5 border border-slate-300 text-slate-700 text-xs rounded"
+                                  >
+                                    重试
+                                  </button>
+                                ) : null}
+                                {!canManage && state !== 'loading' ? (
+                                  <span className="text-xs text-slate-400">
+                                    需要租户管理员操作
+                                  </span>
+                                ) : null}
+                                {canManage &&
+                                (state === 'none' || state === 'revoked') ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onActivateFinance()}
+                                    disabled={financeActivationPending}
+                                    className="px-3 py-1.5 bg-slate-900 text-white text-xs rounded disabled:bg-slate-300"
+                                  >
+                                    {financeActivationPending
+                                      ? '开通中…'
+                                      : state === 'revoked'
+                                        ? '重新开通'
+                                        : '授权开通'}
+                                  </button>
+                                ) : null}
+                                {canManage && state === 'active' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRevokeFinanceActivation()}
+                                    disabled={financeActivationPending}
+                                    className="px-3 py-1.5 border border-slate-300 text-slate-600 text-xs rounded hover:border-rose-300 hover:text-rose-600 disabled:text-slate-300"
+                                  >
+                                    {financeActivationPending
+                                      ? '处理中…'
+                                      : '解除授权'}
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })()
+                      : null}
+
                     {/* 顶部:推送配置卡片(默认折叠,显示状态摘要) | @keyword-en collapsible push config */}
                     <div className="bg-white border border-slate-200 rounded-xl">
                       <button
@@ -5745,75 +5929,50 @@ const AdminApp = () => {
                       {!financePushCollapsed ? (
                         <div className="px-4 pb-4 space-y-3 border-t border-slate-100 pt-3">
                           <p className="text-xs text-slate-500">
-                            外部财务系统的 API 前缀(含 <code>/api/v1</code>) +
-                            API Key。外部租户 ID 用于 webhook tenantId
-                            映射。统一推到{' '}
+                            由上方「授权开通」自动配置:财务系统地址取服务端设置,推送
+                            Key 由财务系统签发并只保存在服务端;财务系统里点「同步」也会直接通知这里推数据,不用再填
+                            webhook。统一推到{' '}
                             <code className="text-slate-700">
                               /events/upsert
                             </code>
                             ,探活打 <code className="text-slate-700">/me</code>
                             。
                           </p>
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            <label className="text-xs text-slate-600 space-y-1">
-                              <div>baseUrl</div>
-                              <input
-                                className="w-full border border-slate-300 rounded px-2 py-1 text-sm font-mono"
-                                placeholder="http(s)://your-server.example.com/api/v1"
-                                value={pushForm.baseUrl}
-                                onChange={(e) =>
-                                  updateForm(
-                                    'financePush',
-                                    'baseUrl',
-                                    e.target.value,
-                                  )
-                                }
-                              />
-                            </label>
-                            <label className="text-xs text-slate-600 space-y-1">
-                              <div>apiKey</div>
-                              <input
-                                type="password"
-                                className="w-full border border-slate-300 rounded px-2 py-1 text-sm font-mono"
-                                placeholder="fa_xxxxxxxxxxxx.yyyyyyyy"
-                                value={pushForm.apiKey}
-                                onChange={(e) =>
-                                  updateForm(
-                                    'financePush',
-                                    'apiKey',
-                                    e.target.value,
-                                  )
-                                }
-                              />
-                            </label>
-                            <label className="text-xs text-slate-600 space-y-1">
-                              <div>外部租户ID</div>
-                              <input
-                                className="w-full border border-slate-300 rounded px-2 py-1 text-sm font-mono"
-                                placeholder="t_demo"
-                                value={pushForm.externalTenantId}
-                                onChange={(e) =>
-                                  updateForm(
-                                    'financePush',
-                                    'externalTenantId',
-                                    e.target.value,
-                                  )
-                                }
-                              />
-                            </label>
-                          </div>
+                          {pushConfig ? (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-slate-600">
+                              <div className="space-y-1 min-w-0">
+                                <div>财务系统地址</div>
+                                <div className="font-mono text-slate-800 break-all">
+                                  {pushConfig.baseUrl}
+                                </div>
+                              </div>
+                              <div className="space-y-1">
+                                <div>推送 Key</div>
+                                <div
+                                  className={
+                                    pushConfig.apiKeyReady
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-600'
+                                  }
+                                >
+                                  {pushConfig.apiKeyReady
+                                    ? '已签发'
+                                    : '缺失,请重新授权开通'}
+                                </div>
+                              </div>
+                              <div className="space-y-1 min-w-0">
+                                <div>财务租户</div>
+                                <div className="font-mono text-slate-800 break-all">
+                                  {pushConfig.externalTenantId || '—'}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="text-xs text-amber-600">
+                              还没有推送配置:请先在上方授权开通 AI 财务官。
+                            </div>
+                          )}
                           <div className="flex gap-2 flex-wrap">
-                            <button
-                              onClick={() =>
-                                onSubmitFinancePushConfig().catch((err) =>
-                                  setError(err.message),
-                                )
-                              }
-                              disabled={financePushPending.save}
-                              className="px-3 py-1.5 bg-slate-900 text-white text-xs rounded disabled:bg-slate-300"
-                            >
-                              {financePushPending.save ? '保存中…' : '保存配置'}
-                            </button>
                             <button
                               onClick={() => onTestFinancePush()}
                               disabled={
@@ -5821,7 +5980,7 @@ const AdminApp = () => {
                                 financePushPending.test ||
                                 !pushConfig
                               }
-                              title={!pushConfig ? '请先保存配置后再测试' : ''}
+                              title={!pushConfig ? '请先在上方授权开通' : ''}
                               className="px-3 py-1.5 border border-slate-300 text-slate-700 text-xs rounded disabled:bg-slate-100 disabled:text-slate-400"
                             >
                               {financePushPending.test
@@ -6087,7 +6246,7 @@ const AdminApp = () => {
                                 disabled={!canRun || isRunning}
                                 title={
                                   !pushConfig
-                                    ? '先保存推送配置(顶部)'
+                                    ? '先在顶部授权开通 AI 财务官(会自动配好推送)'
                                     : (bindingForm.sources?.length || 0) === 0
                                       ? '请先绑定数据源'
                                       : !currentTransform?.dsl

@@ -20,6 +20,10 @@ import { PLATFORM_SCOPE } from '../netdisk/services/drive-scope.js';
 import { MemoryLinkService } from '../netdisk/services/memory-link.service.js';
 import { NetdiskStorageService } from '../netdisk/services/netdisk-storage.service.js';
 import { OssStorageService } from '../video-library/services/oss-storage.service.js';
+import {
+  AmberInsightService,
+  docRelevance,
+} from './services/amber-insight.service.js';
 import { MemoryAutomationService } from './services/memory-automation.service.js';
 import {
   MemoryClassifyService,
@@ -77,9 +81,9 @@ type Event = {
 };
 
 /**
- * @description 团队记忆自动整理测试夹具：内存 Mongo + 真实 DriveService（本地临时目录），一个租户两位成员（管理员、张三），
+ * @description Amber 自动整理测试夹具：内存 Mongo + 真实 DriveService（本地临时目录），一个租户两位成员（管理员、张三），
  *   一条已出成片并发布的抖音脚本（附抓取数据），一篇存进文章库的小红书子选题文章；行为事件与模型调用用桩。
- * @keyword-cn 团队记忆整理夹具
+ * @keyword-cn Amber 整理夹具
  * @keyword-en team-memory-fixture
  */
 /** @description 测试环境；platform 时是平台自己的空间：业务数据与成员都不带租户，行为记录的租户为 null。 */
@@ -326,7 +330,7 @@ async function fixture(options: { platform?: boolean } = {}) {
   };
 }
 
-describe('团队记忆自动整理', () => {
+describe('Amber 自动整理', () => {
   let f: Awaited<ReturnType<typeof fixture>>;
   const saved: Record<string, string | undefined> = {};
 
@@ -1681,5 +1685,200 @@ describe('团队记忆自动整理', () => {
         'article',
       ]),
     ).toContain('【文章生成】');
+  });
+
+  describe('母选题推理分析', () => {
+    const answers = {
+      submit_tags: {
+        tags: [
+          { name: '亲子', group: '人群', reason: '两篇都写', sources: ['S1', 'S2'] },
+          { name: '价格', group: '卖点', reason: '只有一篇', sources: ['S3', 'S99'] },
+          { name: '编造', group: '话题', reason: '没有来源', sources: ['S99'] },
+        ],
+      },
+      submit_reasoning: {
+        links: [
+          { from: 'T1', to: 'T2', reason: '家长关心价格' },
+          { from: 'T1', to: 'T9', reason: '不存在的标签' },
+        ],
+        findings: [
+          { title: '亲子内容更受欢迎', detail: '互动更高', tags: ['T1'], sources: ['S1', 'S2'], confidence: 'high' },
+          { title: '没有依据的结论', detail: 'x', tags: ['T1'], sources: ['S99'], confidence: 'high' },
+        ],
+      },
+      submit_suggestions: {
+        summary: '继续写亲子方向',
+        suggestions: [
+          { label: '写一篇亲子攻略', detail: '讲流程', action: 'topic', title: '带娃玩一天攻略', topicType: '攻略', findings: ['F1'] },
+          { label: '没有依据的建议', detail: 'x', action: 'publish', findings: ['F9'] },
+        ],
+      },
+    } as Record<string, Record<string, unknown>>;
+
+    const setup = async () => {
+      const at = (day: number) => new Date(Date.UTC(2026, 11, day));
+      const topic = (id: number, rest: Record<string, unknown>) =>
+        f.db.collection('xhs_topics').insertOne({
+          ...f.biz,
+          id,
+          userId: f.zhangId,
+          kind: 'child',
+          status: 'generated',
+          updatedAt: at(id % 28),
+          ...rest,
+        });
+      await topic(501, { kind: 'mother', title: '生日派对' });
+      const child = (id: number, title: string) =>
+        topic(id, {
+          parentId: 501,
+          title,
+          article: { title, body: `${title}的正文`, images: [], tags: [] },
+        });
+      await child(511, '亲子生日一');
+      await child(510, '亲子生日二');
+      await child(509, '场地价格');
+      for (const [topicId, likeCount] of [[511, 300], [510, 100]])
+        await f.db.collection('xhs_post_stats').insertOne({
+          topicId,
+          likeCount,
+          commentCount: 0,
+          collectCount: 0,
+          dataAt: at(20),
+        });
+      f.submit.mockImplementation((_tenant, input) =>
+        Promise.resolve(answers[input.name]),
+      );
+      const insights = new AmberInsightService(
+        f.db as never,
+        f.drive,
+        f.data,
+        f.llm,
+      );
+      const finished = async (id: string, actor = f.zhang) => {
+        for (let i = 0; i < 200; i++) {
+          const run = await insights.get(actor, id);
+          if (run.status !== 'running') return run;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        throw new Error('分析没有结束');
+      };
+      return { insights, finished };
+    };
+
+    it('文件相关度：选题名完整出现最高，只碰巧重合一个词的不算', () => {
+      expect(docRelevance('生日派对', '生日派对报价.pdf')).toBe(100);
+      expect(docRelevance('月亮湾生日派对', '生日派对流程')).toBeGreaterThan(1);
+      expect(docRelevance('生日派对', '生日歌')).toBe(0);
+    });
+
+    it('按标签、发现、建议逐层成图；倍数由服务端算；引用不存在编号的标签、连线、发现、建议都丢掉；相关文件自动纳入', async () => {
+      const { insights, finished } = await setup();
+      await f.drive.writeText(f.zhang, {
+        path: '/资料/生日派对报价.txt',
+        content: '两小时 999 元',
+      });
+      const list = await insights.workspaces(f.zhang);
+      expect(list.items[0]).toMatchObject({
+        workspace: 'xhs-topic/501',
+        children: 3,
+      });
+      const started = await insights.start(f.zhang, {
+        workspace: 'xhs-topic/501',
+        paths: ['/没有这个文件.pdf'],
+      });
+      const run = await finished(started.id);
+      expect(run).toMatchObject({
+        status: 'done',
+        stage: 'done',
+        summary: '继续写亲子方向',
+        coverage: { sources: 4, measured: 2 },
+      });
+      expect(run.coverage!.skipped[0].path).toBe('/没有这个文件.pdf');
+      const labels = (kind: string) =>
+        run.nodes.filter((node) => node.kind === kind).map((node) => node.label);
+      expect(labels('source')).toContain('生日派对报价.txt');
+      expect(labels('tag')).toEqual(['亲子', '价格']);
+      expect(run.nodes.find((node) => node.id === 'T1')).toMatchObject({
+        interaction: 200,
+        measured: 2,
+        lift: 1,
+      });
+      expect(run.edges.filter((edge) => edge.kind === 'relates')).toHaveLength(1);
+      expect(labels('finding')).toEqual(['亲子内容更受欢迎']);
+      // 只有两条有数据，模型说的「高把握」降为中
+      expect(run.nodes.find((node) => node.id === 'F1')?.confidence).toBe('medium');
+      expect(labels('suggestion')).toEqual(['写一篇亲子攻略']);
+      const ids = new Set(run.nodes.map((node) => node.id));
+      expect(run.edges.every((edge) => ids.has(edge.from) && ids.has(edge.to))).toBe(true);
+
+      const saved = await insights.save(f.zhang, started.id);
+      expect(saved.path).toMatch(/^\/成员\/张三\/分析\/生日派对 推理分析/);
+      expect((await read(saved.path)).content).toContain('![[data:xhs-topic/511]]');
+      expect(await insights.save(f.zhang, started.id)).toEqual(saved);
+
+      await expect(
+        insights.adopt(f.zhang, started.id, { suggestionId: 'A1', topicId: 501 }),
+      ).rejects.toMatchObject({ status: 400 });
+      const adopted = await insights.adopt(f.zhang, started.id, {
+        suggestionId: 'A1',
+        topicId: 511,
+      });
+      expect(adopted.nodes.find((node) => node.id === 'A1')?.adoptedTopicId).toBe(511);
+    });
+
+    it('别人的母选题不能分析，别人的结果看不到', async () => {
+      const { insights, finished } = await setup();
+      await expect(
+        insights.start(f.admin, { workspace: 'xhs-topic/501' }),
+      ).rejects.toMatchObject({ status: 404 });
+      const { id } = await insights.start(f.zhang, { workspace: 'xhs-topic/501' });
+      await finished(id);
+      await expect(insights.get(f.admin, id)).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('正在分析时返回同一次；中断的任务可以重新开始；模型报错记为失败并保留已画出的部分', async () => {
+      const { insights, finished } = await setup();
+      const first = await insights.start(f.zhang, { workspace: 'xhs-topic/501' });
+      const again = await insights.start(f.zhang, { workspace: 'xhs-topic/501' });
+      expect(again.id).toBe(first.id);
+      await finished(first.id);
+
+      const stale = new ObjectId();
+      await f.db.collection('amber_insights').insertOne({
+        _id: stale,
+        tenantId: f.tenantId,
+        userId: f.zhangId,
+        workspace: 'xhs-topic/501',
+        title: '生日派对',
+        status: 'running',
+        stage: 'tags',
+        nodes: [],
+        edges: [],
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+      });
+      expect((await insights.get(f.zhang, stale.toHexString())).status).toBe('failed');
+      f.submit.mockRejectedValue(new Error('额度不足'));
+      const next = await insights.start(f.zhang, { workspace: 'xhs-topic/501' });
+      expect(next.id).not.toBe(stale.toHexString());
+      const failed = await finished(next.id);
+      expect(failed.status).toBe('failed');
+      expect(failed.error).toContain('额度不足');
+      expect(failed.nodes.length).toBeGreaterThan(1);
+    });
+
+    it('没有任何内容的母选题直接说明，不调用模型', async () => {
+      const { insights, finished } = await setup();
+      await f.db.collection('xhs_topics').insertOne({
+        ...f.biz,
+        id: 601,
+        userId: f.zhangId,
+        kind: 'mother',
+        title: '全新方向',
+      });
+      const { id } = await insights.start(f.zhang, { workspace: 'xhs-topic/601' });
+      expect((await finished(id)).error).toContain('还没有文章');
+      expect(f.submit).not.toHaveBeenCalled();
+    });
   });
 });

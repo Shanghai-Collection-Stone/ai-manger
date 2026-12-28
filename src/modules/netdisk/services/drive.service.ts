@@ -68,16 +68,37 @@ import {
   rewriteLinks,
   setNoteProps,
 } from './memory-markdown.js';
+import {
+  DOC_MAX_BYTES,
+  docFormatOf,
+  extractDocText,
+  type DriveDocText,
+} from './drive-doc-text.js';
 
-/** @description `memory_write` 单个文本文件上限 1MB。 */
+/** @description 文档提取失败后，隔这么久再读会重试一次。 */
+const DOC_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * @description PDF / Word / PPT / Excel 提取出的文字（集合 `amber_doc_texts`，一个文件一条）；`storageKey` 与文件当前内容对应，覆盖上传后自动重新提取。
+ * @keyword-cn 文档文字
+ * @keyword-en document-text-record
+ */
+interface DriveDocTextEntity extends DriveDocText {
+  tenantId: string;
+  nodeId: string;
+  storageKey: string;
+  updatedAt: Date;
+}
+
+/** @description `amber_write` 单个文本文件上限 1MB。 */
 export const DRIVE_TEXT_MAX_BYTES = 1024 * 1024;
-/** @description `memory_attach_base64` 单个文件上限 10MB(解码后)。 */
+/** @description `amber_attach_base64` 单个文件上限 10MB(解码后)。 */
 export const DRIVE_BASE64_MAX_BYTES = 10 * 1024 * 1024;
 /** @description 文本类文件存入搜索摘录的字数。 */
 const DRIVE_EXCERPT_CHARS = 20000;
-/** @description `memory_read` 读取文本时最多读取的字节数。 */
+/** @description `amber_read` 读取文本时最多读取的字节数。 */
 const DRIVE_READ_TEXT_MAX_BYTES = 4 * 1024 * 1024;
-/** @description `memory_read` 生成缩略图时最多读取的图片字节数。 */
+/** @description `amber_read` 生成缩略图时最多读取的图片字节数。 */
 const DRIVE_READ_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 /** @description 直传会话有效期(含上传与登记)。 */
 const DRIVE_UPLOAD_SESSION_MS = 2 * 60 * 60 * 1000;
@@ -162,7 +183,7 @@ interface DriveWriteInput {
 }
 
 /**
- * @description 团队记忆服务(原团队网盘)：在租户级网盘(workspaceId 为空)之上提供 Obsidian 式记忆笔记(正文存库、`[[链接]]` 与反链、
+ * @description Amber 服务(原团队网盘)：在租户级网盘(workspaceId 为空)之上提供 Obsidian 式记忆笔记(正文存库、`[[链接]]` 与反链、
  *   frontmatter 属性、局部编辑、按标题追加、版本历史)、多媒体附件、成员个人目录、按路径寻址、标签与全文检索、直传会话。
  *   权限：个人目录以外都是团队区域，全体成员可写；个人目录默认只有主人可写、其他成员只读，主人可以把其中的目录或笔记「设为团队」，
  *   之后全员可写；租户管理员/平台超管可写全部；系统目录(/成员 与个人目录本身)不可改名删除。
@@ -175,6 +196,9 @@ export class DriveService {
   private readonly roots: Collection<DiskRootEntity>;
   private readonly uploads: Collection<DiskUploadEntity>;
   private readonly users: Collection<AdminUserEntity>;
+  private readonly docTexts: Collection<DriveDocTextEntity>;
+  /** 正在提取的文档，同一份内容只解析一次 */
+  private readonly extracting = new Map<string, Promise<DriveDocText>>();
   /** 各租户最近一次补齐个人目录的时间(进程内缓存，60 秒) */
   private readonly homesCheckedAt = new Map<string, number>();
 
@@ -189,6 +213,7 @@ export class DriveService {
     this.roots = db.collection<DiskRootEntity>('disk_roots');
     this.uploads = db.collection<DiskUploadEntity>('disk_uploads');
     this.users = db.collection<AdminUserEntity>('admin_users');
+    this.docTexts = db.collection<DriveDocTextEntity>('amber_doc_texts');
     void this.ensureIndexes().catch((error) =>
       console.error('[Drive] ensureIndexes failed:', error),
     );
@@ -221,6 +246,7 @@ export class DriveService {
       { unique: true, partialFilterExpression: { system: { $exists: true } } },
     );
     await this.uploads.createIndex({ tenantId: 1, status: 1, expiresAt: 1 });
+    await this.docTexts.createIndex({ nodeId: 1 }, { unique: true });
   }
 
   // ───────────────────────── 身份与系统目录 ─────────────────────────
@@ -250,7 +276,7 @@ export class DriveService {
   }
 
   /**
-   * @description 由已登录后台用户构造操作者(调用方已完成租户边界校验)。`tenantId` 是团队记忆空间：租户 ID，或平台自己的
+   * @description 由已登录后台用户构造操作者(调用方已完成租户边界校验)。`tenantId` 是 Amber 空间：租户 ID，或平台自己的
    *   `PLATFORM_SCOPE`(成员是不带租户的平台用户，管理员是平台超管)
    * @keyword-en drive actor from admin user
    * @keyword-cn 后台用户转操作者
@@ -657,7 +683,7 @@ export class DriveService {
   }
 
   /**
-   * @description 按路径取节点，不存在时报错并提示用 memory_list 查看上级
+   * @description 按路径取节点，不存在时报错并提示用 amber_list 查看上级
    * @keyword-en require node by path
    * @keyword-cn 按路径取节点
    */
@@ -675,7 +701,7 @@ export class DriveService {
       throw new NotFoundException(
         path === '/'
           ? 'DRIVE_ROOT_NOT_ALLOWED：不能对根目录 / 执行此操作'
-          : `DRIVE_NOT_FOUND：${path} 不存在。用 memory_list 查看 ${parent} 下有什么，或用 memory_search 按关键词找`,
+          : `DRIVE_NOT_FOUND：${path} 不存在。用 amber_list 查看 ${parent} 下有什么，或用 amber_search 按关键词找`,
       );
     }
     return node;
@@ -694,7 +720,7 @@ export class DriveService {
     if (node.type !== 'file')
       driveBadRequest(
         'DRIVE_IS_FOLDER',
-        `${node.path} 是文件夹，用 memory_list 查看里面的内容`,
+        `${node.path} 是文件夹，用 amber_list 查看里面的内容`,
       );
     return node;
   }
@@ -1033,7 +1059,7 @@ export class DriveService {
       // 平台自己的空间（不属于任何租户）：没有租户级的 AI 链接
       platform: isPlatformScope(actor.tenantId),
       writableAreas: actor.isAdmin
-        ? ['整个团队记忆（管理员）']
+        ? ['整个 Amber（管理员）']
         : [
             ...(home ? [`${home.path}（我的个人目录）`] : []),
             '个人目录以外的全部目录（团队区域）',
@@ -1057,10 +1083,11 @@ export class DriveService {
       },
       howTo: [
         '记忆是 Obsidian 式的 markdown 笔记：用 [[笔记名]] 链接其他笔记，用 ![[文件名]] 嵌入图片视频等附件，开头可写 --- 包起来的 YAML 属性（type、tags、aliases、summary 等），正文里的 #标签 也会被识别。',
-        '找记忆：memory_search 按关键词（搜全文）、标签、类型初筛 → memory_read 读正文（带出链和反链）→ memory_context 顺着链接看相关笔记。',
-        `写记忆：${home ? `个人的写到 ${home.path} 下，` : ''}团队共享的写到个人目录以外（如 /团队知识/…）。改已有笔记优先用 memory_edit（局部替换）或 memory_append（追加到某个标题下），整篇覆盖用 memory_write 并带上 memory_read 返回的 version。`,
-        '每次写入都会留版本，写错了用 memory_history 查看、memory_restore 恢复。',
-        '附件：10MB 以内用 memory_attach_base64；更大的文件或视频用 memory_attach_begin → curl 上传 → memory_attach_commit；公网链接用 memory_attach_from_url。上传后在笔记里写 ![[文件名]] 嵌入。',
+        '找记忆：amber_search 按关键词（搜全文）、标签、类型初筛 → amber_read 读正文（带出链和反链）→ amber_context 顺着链接看相关笔记。',
+        `写记忆：${home ? `个人的写到 ${home.path} 下，` : ''}团队共享的写到个人目录以外（如 /团队知识/…）。改已有笔记优先用 amber_edit（局部替换）或 amber_append（追加到某个标题下），整篇覆盖用 amber_write 并带上 amber_read 返回的 version。`,
+        '每次写入都会留版本，写错了用 amber_history 查看、amber_restore 恢复。',
+        '引用知识：笔记里 ![[data:article/ID]]（文章库图文）、![[data:video/ID]] / ![[data:douyin-work/ID]]（视频）、![[data:link/ID]]（外网网页）、![[data:knowledge/ID]]（引用知识）是引用，amber_read 附摘要，amber_data 读全文。要引用新的：amber_ref_search 找图文、视频、知识，amber_ref_link 抓外网链接，把返回的 embed 写进笔记。',
+        '附件：10MB 以内用 amber_attach_base64；更大的文件或视频用 amber_attach_begin → curl 上传 → amber_attach_commit；公网文件用 amber_attach_from_url（只是想引用网页用 amber_ref_link）。上传后在笔记里写 ![[文件名]] 嵌入。',
         '其他成员个人目录里没有设为团队的内容只读。',
       ],
     };
@@ -1119,7 +1146,7 @@ export class DriveService {
       total: rows.length,
       tags: rows,
       hint: rows.length
-        ? '用这些标签名调用 memory_search 初筛；写笔记时在属性 tags 或正文 #标签 里优先复用这些名字。'
+        ? '用这些标签名调用 amber_search 初筛；写笔记时在属性 tags 或正文 #标签 里优先复用这些名字。'
         : '还没有标签。写笔记时在属性 tags 或正文里写 #标签 会自动建立。',
     };
   }
@@ -1258,7 +1285,7 @@ export class DriveService {
           items: [],
           unknownTags,
           suggestions,
-          hint: '有标签不存在。用 memory_tags 查看已有标签，或参考 suggestions 里的相近标签再搜',
+          hint: '有标签不存在。用 amber_tags 查看已有标签，或参考 suggestions 里的相近标签再搜',
         };
       filter.tagIds =
         match === 'all' ? { $all: resolved.ids } : { $in: resolved.ids };
@@ -1316,7 +1343,7 @@ export class DriveService {
       ...(unknownTags.length ? { unknownTags, suggestions } : {}),
       nextOffset: offset + rows.length < total ? offset + rows.length : null,
       hint: total
-        ? '根据 path、summary 和 snippet 挑出要的笔记，用 memory_read 读全文（带出链与反链）；附件用 memory_download_url 下载'
+        ? '根据 path、summary 和 snippet 挑出要的笔记，用 amber_read 读全文（带出链与反链）；附件用 amber_download_url 下载'
         : '没有匹配的内容。可以换个关键词、减少标签、改用 match="any"，或放宽 path / kinds / types 条件',
     };
   }
@@ -1355,7 +1382,7 @@ export class DriveService {
       if (folder.type !== 'folder')
         driveBadRequest(
           'DRIVE_IS_FILE',
-          `${path} 是文件，用 memory_read 读取内容`,
+          `${path} 是文件，用 amber_read 读取内容`,
         );
     }
     const depth = Math.min(Math.max(input.depth ?? 1, 1), 3);
@@ -1431,7 +1458,7 @@ export class DriveService {
         backlinks,
         ...(truncatedFile
           ? {
-              hint: `文件超过 ${DRIVE_READ_TEXT_MAX_BYTES} 字节，只能读到前面部分；完整内容用 memory_download_url 下载`,
+              hint: `文件超过 ${DRIVE_READ_TEXT_MAX_BYTES} 字节，只能读到前面部分；完整内容用 amber_download_url 下载`,
             }
           : {}),
       };
@@ -1447,20 +1474,128 @@ export class DriveService {
           file,
           image,
           backlinks,
-          hint: '已附缩略图（最长边 1568 像素）；原图用 memory_download_url 下载。backlinks 是嵌入或链接了这张图的笔记',
+          hint: '已附缩略图（最长边 1568 像素）；原图用 amber_download_url 下载。backlinks 是嵌入或链接了这张图的笔记',
         };
       } catch {
         // 解码失败(如 SVG/HEIC)时回落到下载链接
       }
     }
     const link = this.storage.downloadUrl(node, 900);
+    // 存储暂时读不到时照旧只给下载链接
+    const doc = await this.documentText(node).catch(() => null);
+    if (doc?.status === 'ready') {
+      const chars = [...doc.text];
+      const offset = Math.min(Math.max(input.offset ?? 0, 0), chars.length);
+      const length = Math.min(Math.max(input.length ?? 20000, 1), 100000);
+      const end = Math.min(offset + length, chars.length);
+      return {
+        file,
+        content: chars.slice(offset, end).join(''),
+        offset,
+        returnedChars: end - offset,
+        totalChars: chars.length,
+        nextOffset: end < chars.length ? end : null,
+        document: this.documentInfo(doc),
+        downloadUrl: link.url,
+        expiresAt: link.expiresAt,
+        backlinks,
+        hint: `content 是从文件里提取的文字（不含图片和版式）${doc.truncated ? '，文件太长只提取了前面部分' : ''}；要原文件用 downloadUrl 下载，15 分钟内有效`,
+      };
+    }
     return {
       file,
+      ...(doc ? { document: this.documentInfo(doc) } : {}),
       downloadUrl: link.url,
       expiresAt: link.expiresAt,
       backlinks,
       hint: '这类文件不直接返回内容。能执行命令的 Agent 可用 curl -L -o 下载到本地处理；链接 15 分钟内有效',
     };
+  }
+
+  private documentInfo(doc: DriveDocText) {
+    return {
+      status: doc.status,
+      format: doc.format,
+      ...(doc.pages ? { pages: doc.pages } : {}),
+      ...(doc.truncated ? { truncated: true } : {}),
+      ...(doc.status === 'empty'
+        ? { message: '文件里没有可提取的文字，可能是扫描件或纯图片' }
+        : doc.error
+          ? { message: doc.error }
+          : {}),
+    };
+  }
+
+  /**
+   * @description 取 PDF / Word / PPT / Excel 的文字：提取过就用存下的，没有（旧文件、刚覆盖）现提取并写进搜索摘录；不是这类文件返回 null。
+   * @keyword-en drive document text
+   * @keyword-cn 取文档文字
+   */
+  private async documentText(
+    node: DiskNodeEntity,
+  ): Promise<DriveDocText | null> {
+    const format = docFormatOf(node.name);
+    if (node.type !== 'file' || !format || !node.storageKey) return null;
+    if (node.sizeBytes > DOC_MAX_BYTES)
+      return {
+        status: 'failed',
+        format,
+        text: '',
+        error: '文件超过 50MB，没有提取文字',
+      };
+    const nodeId = node._id.toHexString();
+    const storageKey = node.storageKey;
+    const saved = await this.docTexts.findOne({ nodeId, storageKey });
+    if (
+      saved &&
+      (saved.status !== 'failed' ||
+        Date.now() - saved.updatedAt.getTime() < DOC_RETRY_MS)
+    )
+      return saved;
+    const key = `${nodeId}:${storageKey}`;
+    const current = this.extracting.get(key);
+    if (current) return current;
+    const job = (async () => {
+      const data = await this.storage.read(node, node.sizeBytes);
+      const doc = await extractDocText(data, format);
+      // 提取期间文件可能被覆盖或删除，只登记仍是当前内容的
+      const updated = await this.nodes.updateOne(
+        { _id: node._id, storageKey },
+        { $set: { textExcerpt: doc.text.slice(0, DRIVE_EXCERPT_CHARS) } },
+      );
+      if (updated.matchedCount)
+        await this.docTexts.updateOne(
+          { nodeId },
+          {
+            $set: {
+              ...doc,
+              // 覆盖同一条旧记录时把旧的失败原因、截断标记清掉
+              error: doc.error ?? '',
+              truncated: Boolean(doc.truncated),
+              pages: doc.pages ?? 0,
+              tenantId: node.tenantId,
+              storageKey,
+              updatedAt: new Date(),
+            },
+          },
+          { upsert: true },
+        );
+      return doc;
+    })().finally(() => this.extracting.delete(key));
+    this.extracting.set(key, job);
+    return job;
+  }
+
+  /**
+   * @description 上传后在后台提取文档文字，不让上传等它；失败时下次读取会重试。
+   * @keyword-en index drive document
+   * @keyword-cn 后台提取文档
+   */
+  private indexDocument(node: DiskNodeEntity): void {
+    if (!docFormatOf(node.name)) return;
+    void this.documentText(node).catch((error) =>
+      console.warn('[Drive] 提取文档文字失败:', error),
+    );
   }
 
   /**
@@ -1648,6 +1783,7 @@ export class DriveService {
           const final = updated
             ? await this.ensureNoteContent(updated, actor)
             : { ...existing, ...set };
+          this.indexDocument(final);
           return {
             file: await this.view(actor, final),
             created: false,
@@ -1705,6 +1841,7 @@ export class DriveService {
       // 附件名可能正是某些 ![[...]] 等着的目标；上传的 .md 正文搬进库成为笔记
       await this.memory.resolvePending(actor.tenantId, doc);
       const placed = await this.ensureNoteContent(doc, actor);
+      this.indexDocument(placed);
       return {
         file: await this.view(actor, placed),
         created: true,
@@ -1780,13 +1917,13 @@ export class DriveService {
     if (!isDriveTextKind(driveKindOf(checked.name, mimeType)))
       driveBadRequest(
         'DRIVE_NOT_TEXT_FILE',
-        '只能写文本文件（.md / .txt / .csv / .json 等）；二进制文件用 memory_attach_base64 或 memory_attach_begin',
+        '只能写文本文件（.md / .txt / .csv / .json 等）；二进制文件用 amber_attach_base64 或 amber_attach_begin',
       );
     const data = Buffer.from(input.content, 'utf8');
     if (data.length > DRIVE_TEXT_MAX_BYTES)
       driveBadRequest(
         'DRIVE_FILE_TOO_LARGE',
-        `文本超过 ${DRIVE_TEXT_MAX_BYTES} 字节，请拆成多个文件或用 memory_attach_begin`,
+        `文本超过 ${DRIVE_TEXT_MAX_BYTES} 字节，请拆成多个文件或用 amber_attach_begin`,
       );
     const provider = this.storage.provider();
     const storageKey = this.storage.newKey(
@@ -1978,7 +2115,7 @@ export class DriveService {
   private assertBaseVersion(node: DiskNodeEntity, base?: number): void {
     if (base === undefined || base === (node.version ?? 0)) return;
     throw new ConflictException(
-      `NOTE_VERSION_CONFLICT：${node.path} 已经是版本 ${node.version ?? 0}（你基于版本 ${base} 修改），中间有人改过。请重新 memory_read 读取最新内容后再改`,
+      `NOTE_VERSION_CONFLICT：${node.path} 已经是版本 ${node.version ?? 0}（你基于版本 ${base} 修改），中间有人改过。请重新 amber_read 读取最新内容后再改`,
     );
   }
 
@@ -2064,7 +2201,7 @@ export class DriveService {
           { projection: { version: 1 } },
         );
         throw new ConflictException(
-          `NOTE_VERSION_CONFLICT：${node.path} 刚被别人改过（当前版本 ${latest?.version ?? '未知'}），请重新 memory_read 读取最新内容后再改`,
+          `NOTE_VERSION_CONFLICT：${node.path} 刚被别人改过（当前版本 ${latest?.version ?? '未知'}），请重新 amber_read 读取最新内容后再改`,
         );
       }
       saved = updated;
@@ -2202,7 +2339,7 @@ export class DriveService {
     if (!this.isNote(node))
       driveBadRequest(
         'NOTE_NOT_MARKDOWN',
-        `${node.path} 不是笔记（笔记以 .md 结尾）${node.type === 'folder' ? '，是文件夹，用 memory_list 查看' : ''}`,
+        `${node.path} 不是笔记（笔记以 .md 结尾）${node.type === 'folder' ? '，是文件夹，用 amber_list 查看' : ''}`,
       );
     return this.ensureNoteContent(node, actor);
   }
@@ -2257,7 +2394,7 @@ export class DriveService {
       else {
         const current = await this.ensureNoteContent(existing, actor);
         throw new ConflictException(
-          `NOTE_EXISTS：${path} 已存在（版本 ${current.version ?? 0}）。改其中一段用 memory_edit，往某个标题下追加用 memory_append；确实要整篇覆盖，先 memory_read 再带 baseVersion=${current.version ?? 0} 调 memory_write`,
+          `NOTE_EXISTS：${path} 已存在（版本 ${current.version ?? 0}）。改其中一段用 amber_edit，往某个标题下追加用 amber_append；确实要整篇覆盖，先 amber_read 再带 baseVersion=${current.version ?? 0} 调 amber_write`,
         );
       }
     }
@@ -2443,7 +2580,7 @@ export class DriveService {
         currentVersion: current.version ?? 0,
         total: list.total,
         items: list.items.map((row) => this.versionView(row)),
-        hint: '用 memory_history 带 version 看某个版本的正文，用 memory_restore 恢复',
+        hint: '用 amber_history 带 version 看某个版本的正文，用 amber_restore 恢复',
       };
     }
     const list = await this.memory.listVersions(
@@ -2461,7 +2598,7 @@ export class DriveService {
       deleted: true,
       total: list.total,
       items: list.items.map((row) => this.versionView(row)),
-      hint: '这篇笔记已被删除，用 memory_restore 传 version 可以恢复',
+      hint: '这篇笔记已被删除，用 amber_restore 传 version 可以恢复',
     };
   }
 
@@ -2490,7 +2627,7 @@ export class DriveService {
         );
     if (!row)
       throw new NotFoundException(
-        `NOTE_VERSION_NOT_FOUND：${path} 没有版本 ${input.version}，用 memory_history 查看有哪些版本`,
+        `NOTE_VERSION_NOT_FOUND：${path} 没有版本 ${input.version}，用 amber_history 查看有哪些版本`,
       );
     return { path, ...this.versionView(row), content: row.content };
   }
@@ -2543,7 +2680,7 @@ export class DriveService {
     );
     if (!row)
       throw new NotFoundException(
-        `NOTE_VERSION_NOT_FOUND：${path} 没有可恢复的版本 ${input.version}，用 memory_history 查看`,
+        `NOTE_VERSION_NOT_FOUND：${path} 没有可恢复的版本 ${input.version}，用 amber_history 查看`,
       );
     const parent = await this.ensureFolderPath(
       actor,
@@ -2681,7 +2818,7 @@ export class DriveService {
       hint:
         end < chars.length
           ? `还没读完，用 offset=${end} 继续读`
-          : `改一段用 memory_edit（可带 baseVersion=${node.version ?? 0}），往某个标题下追加用 memory_append；顺着链接看相关笔记用 memory_context`,
+          : `改一段用 amber_edit（可带 baseVersion=${node.version ?? 0}），往某个标题下追加用 amber_append；顺着链接看相关笔记用 amber_context`,
     };
   }
 
@@ -2776,7 +2913,7 @@ export class DriveService {
       related,
       unresolved: [...new Set(unresolved)],
       hint: related.length
-        ? 'relation：links-to=这篇链接到它，linked-from=它链接到这篇；用 memory_read 读需要的那几篇'
+        ? 'relation：links-to=这篇链接到它，linked-from=它链接到这篇；用 amber_read 读需要的那几篇'
         : '这篇还没有和其他笔记连起来。写笔记时用 [[笔记名]] 链接相关内容，以后就能顺着链接找到',
     };
   }
@@ -2914,7 +3051,7 @@ export class DriveService {
   }
 
   /**
-   * @description 最近删除的笔记(30 天内)：原路径现在没有被新笔记占用的才列出，用 memory_restore / 历史里的恢复按原路径找回
+   * @description 最近删除的笔记(30 天内)：原路径现在没有被新笔记占用的才列出，用 amber_restore / 历史里的恢复按原路径找回
    * @keyword-en deleted notes
    * @keyword-cn 最近删除的笔记
    */
@@ -2946,7 +3083,7 @@ export class DriveService {
           lastEditor: row.actorName,
           deletedAt: row.deletedAt.toISOString(),
         })),
-      hint: '用 memory_history 带 path 查看版本，memory_restore 带 path 和 version 按原路径恢复',
+      hint: '用 amber_history 带 path 查看版本，amber_restore 带 path 和 version 按原路径恢复',
     };
   }
 
@@ -3044,6 +3181,7 @@ export class DriveService {
     const ids = nodes.map((node) => node._id.toHexString());
     await this.memory.removeFrom(tenantId, ids);
     await this.memory.detachTargets(tenantId, ids);
+    await this.docTexts.deleteMany({ tenantId, nodeId: { $in: ids } });
     await this.memory.markDeleted(
       tenantId,
       nodes
@@ -3122,7 +3260,7 @@ export class DriveService {
         ? new Date(ticket.expireAt)
         : session.expiresAt
       ).toISOString(),
-      next: `把命令里的 <本地文件路径> 换成实际文件后执行上传；上传成功后调用 memory_attach_commit，参数 uploadId="${session._id.toHexString()}"。不调 commit 文件不会出现在团队记忆里`,
+      next: `把命令里的 <本地文件路径> 换成实际文件后执行上传；上传成功后调用 amber_attach_commit，参数 uploadId="${session._id.toHexString()}"。不调 commit 文件不会出现在 Amber 里`,
     };
   }
 
@@ -3145,7 +3283,7 @@ export class DriveService {
       session.expiresAt < new Date()
     )
       throw new NotFoundException(
-        'DRIVE_UPLOAD_NOT_FOUND：上传会话不存在、已登记或已过期，请重新调用 memory_attach_begin',
+        'DRIVE_UPLOAD_NOT_FOUND：上传会话不存在、已登记或已过期，请重新调用 amber_attach_begin',
       );
     const abs = this.storage.localPath(session.storageKey);
     const part = `${abs}.${randomUUID()}.part`;
@@ -3205,7 +3343,7 @@ export class DriveService {
       : null;
     if (!session)
       throw new NotFoundException(
-        'DRIVE_UPLOAD_NOT_FOUND：uploadId 不存在，请用 memory_attach_begin 返回的 uploadId',
+        'DRIVE_UPLOAD_NOT_FOUND：uploadId 不存在，请用 amber_attach_begin 返回的 uploadId',
       );
     if (session.status === 'committed')
       throw new ConflictException(
@@ -3213,13 +3351,13 @@ export class DriveService {
       );
     if (session.expiresAt < new Date())
       throw new NotFoundException(
-        'DRIVE_UPLOAD_EXPIRED：上传会话已过期，请重新调用 memory_attach_begin',
+        'DRIVE_UPLOAD_EXPIRED：上传会话已过期，请重新调用 amber_attach_begin',
       );
     const size = await this.storage.stat(session.provider, session.storageKey);
     if (size === null)
       driveBadRequest(
         'DRIVE_UPLOAD_NOT_RECEIVED',
-        '服务端还没收到文件。请先执行 memory_attach_begin 返回的 curl 命令（确认返回成功），再调用 memory_attach_commit',
+        '服务端还没收到文件。请先执行 amber_attach_begin 返回的 curl 命令（确认返回成功），再调用 amber_attach_commit',
       );
     if (size > session.maxBytes) {
       await this.storage.remove(session.provider, session.storageKey);
@@ -3536,7 +3674,7 @@ export class DriveService {
       freedBytes: freed,
       ...(deletedNotes
         ? {
-            hint: `删除的 ${deletedNotes} 篇笔记 30 天内可以用 memory_history / memory_restore 按原路径恢复；附件删除后不能恢复`,
+            hint: `删除的 ${deletedNotes} 篇笔记 30 天内可以用 amber_history / amber_restore 按原路径恢复；附件删除后不能恢复`,
           }
         : {}),
     };
@@ -3982,7 +4120,7 @@ export class DriveService {
     if (!node.storageKey && this.isNote(node))
       driveBadRequest(
         'NOTE_NO_DOWNLOAD',
-        `${node.path} 是笔记，用 memory_read 读取正文`,
+        `${node.path} 是笔记，用 amber_read 读取正文`,
       );
   }
 

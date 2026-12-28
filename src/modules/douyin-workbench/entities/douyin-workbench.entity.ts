@@ -424,6 +424,16 @@ export interface DouyinSceneLayer {
   exit?: 'lift' | 'fade';
   /** `back` 垫在视频下面（照片模糊底、相纸框、白边），没有入场动效 */
   phase?: 'page' | 'full' | 'back';
+  /**
+   * 动法（桌面端合成时用，旧桌面端不认就照旧静止）：`live` 底图换成本段视频的模糊画面（`blur`、`brightness`），
+   * `cascade` 标题逐字弹入再起波浪（`cells` 是逐字切开的横坐标），`pop` 贴纸弹出再轻轻跳动（`width`、`height` 是图的大小）
+   */
+  motion?: 'live' | 'cascade' | 'pop';
+  blur?: number;
+  brightness?: number;
+  cells?: number[];
+  width?: number;
+  height?: number;
 }
 
 /**
@@ -467,6 +477,8 @@ export interface DouyinVideoScene {
   background?: string;
   /** 窗口展开时遮挡用的颜色（窗口下面垫着白色相纸或白边时是白色） */
   windowColor?: string;
+  /** `false` 时窗口不做从上往下展开的入场，视频从第一帧就在（上下模板） */
+  reveal?: false;
   /** 页面阶段的字幕：白底上深色字 `dark`、深色底上白字 `light`；离画布底边的距离（电影感把字幕放在画面下方黑边里） */
   subtitleTone?: 'dark' | 'light';
   subtitleBottom?: number;

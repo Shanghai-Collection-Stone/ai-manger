@@ -306,7 +306,7 @@ function isVersionConflict(error: unknown): boolean {
 }
 
 /**
- * @description 团队记忆的 AI 分类：把待归类的作品成批交给模型归类（优先用已有分类，必要时新建），每周让模型合并、改名分类并总结规律；
+ * @description Amber 的 AI 分类：把待归类的作品成批交给模型归类（优先用已有分类，必要时新建），每周让模型合并、改名分类并总结规律；
  *   每个分类对应团队区域 `/分类/<名称>.md` 一篇分类笔记（说明、规律、表现、作品列表），作品笔记里链到所属分类。
  *   全程无需人确认；模型费用记在租户额度上（计费来源 team-memory.classify / team-memory.maintain）。
  * @keyword-cn AI分类, 自动归类

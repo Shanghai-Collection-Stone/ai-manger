@@ -12,11 +12,11 @@ import {
 } from './memoryNote.js';
 
 /**
- * @description 团队记忆编辑器的「实时预览」与格式命令(像 Obsidian)：光标不在的行隐藏 markdown 符号、按排版显示标题 / 列表 / 引用 /
+ * @description Amber 编辑器的「实时预览」与格式命令(像 Obsidian)：光标不在的行隐藏 markdown 符号、按排版显示标题 / 列表 / 引用 /
  *   代码 / 链接，表格、图片、`![[嵌入]]` 与数据卡片直接显示成渲染结果，开头的属性块显示成属性卡片；光标所在行(或所在表格、属性块)
  *   露出原文照常编辑。源码模式只把属性块排成等宽小字(不再被当成标题放大)。格式命令给工具栏和快捷键用：加粗、斜体、标题、列表、
  *   引用、链接、代码块、表格等。只改显示，不改原文，保存的 markdown 与手写的一字不差。
- *   网页后台、独立页与桌面端「团队记忆」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
+ *   网页后台、独立页与桌面端「Amber」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
  * @keyword-cn 实时预览, 所见即所得, markdown 工具栏, 格式命令
  * @keyword-en live-preview, wysiwyg, markdown-toolbar, format-commands
  */
@@ -107,7 +107,7 @@ function revealAt(view, dom, offset = 0) {
 }
 
 /**
- * @description 渲染出来的 HTML 块(嵌入、数据卡片、表格)：里面的链接、标签、卡片可以点，点空白处露出原文编辑。
+ * @description 渲染出来的 HTML 块(嵌入、数据卡片、表格)：里面的链接、标签可以点，点引用卡片弹出引用的内容，点空白处露出原文编辑。
  * @keyword-cn 渲染块
  * @keyword-en html-widget
  */
@@ -139,6 +139,12 @@ class HtmlWidget extends WidgetType {
         } else if (el.dataset.noteOpen) this.actions.openPath?.(el.dataset.noteOpen);
         else if (el.dataset.noteCreate) this.actions.openLink?.(el.dataset.noteCreate);
         else if (el.dataset.tag) this.actions.openTag?.(el.dataset.tag);
+        return;
+      }
+      // 引用卡片 / 引用标签：弹出引用的内容(要改这条引用，在弹窗里点「定位到笔记里」，或用方向键移到这一行)
+      const refEl = event.target.closest?.('[data-ref]');
+      if (refEl && this.actions.openRef) {
+        this.actions.openRef(refEl.dataset.ref);
         return;
       }
       revealAt(view, dom);
@@ -274,7 +280,7 @@ class RuleWidget extends WidgetType {
  * @keyword-en live-preview-decorations
  * @param {import('@codemirror/state').EditorState} state 编辑器状态。
  * @param {boolean} focused 编辑器是否有焦点(没焦点时全部按渲染显示)。
- * @param {{context: () => object, openPath?: Function, openLink?: Function, openTag?: Function}} actions 嵌入数据与点击回调。
+ * @param {{context: () => object, openPath?: Function, openLink?: Function, openTag?: Function, openRef?: Function}} actions 嵌入数据与点击回调。
  * @returns {import('@codemirror/view').DecorationSet} 装饰。
  */
 function buildDecorations(state, focused, actions) {
@@ -451,8 +457,10 @@ function buildDecorations(state, focused, actions) {
  * @keyword-cn 实时预览扩展
  * @keyword-en live-preview-extension
  * @param {{context: () => {resolve?: Function, mediaUrl?: Function, dataCard?: Function},
- *   openPath?: (path: string) => void, openLink?: (target: string) => void, openTag?: (tag: string) => void}} actions
- *   context 返回嵌入要用的数据(同 renderNoteHtml 的 context)；openPath 打开附件或笔记；openLink 点双链(没建的会新建)；openTag 点标签。
+ *   openPath?: (path: string) => void, openLink?: (target: string) => void, openTag?: (tag: string) => void,
+ *   openRef?: (dataRef: string) => void}} actions
+ *   context 返回嵌入要用的数据(同 renderNoteHtml 的 context)；openPath 打开附件或笔记；openLink 点双链(没建的会新建)；openTag 点标签；
+ *   openRef 点引用卡片(参数 `类型/ID`)。
  * @returns {import('@codemirror/state').Extension} 扩展。
  */
 export function notePreview(actions) {
@@ -534,18 +542,18 @@ const PREVIEW_THEME = EditorView.theme({
   '.cm-lp-link': { color: '#2563eb', textDecoration: 'underline', cursor: 'pointer' },
   // 语法着色的 link span 嵌在里面，颜色要压到子元素上
   '.cm-lp-wikilink, .cm-lp-wikilink span': {
-    color: '#7c3aed',
+    color: '#b45309',
     backgroundColor: 'transparent',
-    borderBottom: '1px solid #ddd6fe',
+    borderBottom: '1px solid #fde68a',
     cursor: 'pointer',
   },
   '.cm-lp-wikilink-missing, .cm-lp-wikilink-missing span': {
-    color: '#a78bfa',
-    borderBottom: '1px dashed #c4b5fd',
+    color: '#f59e0b',
+    borderBottom: '1px dashed #fcd34d',
   },
-  '.cm-lp-bullet': { color: '#7c3aed', display: 'inline-block', width: '0.9em', fontWeight: '700' },
-  '.cm-lp-olmark': { color: '#7c3aed' },
-  '.cm-lp-task': { margin: '0 0.35em 0 0', verticalAlign: 'middle', cursor: 'pointer', accentColor: '#7c3aed' },
+  '.cm-lp-bullet': { color: '#b45309', display: 'inline-block', width: '0.9em', fontWeight: '700' },
+  '.cm-lp-olmark': { color: '#b45309' },
+  '.cm-lp-task': { margin: '0 0.35em 0 0', verticalAlign: 'middle', cursor: 'pointer', accentColor: '#b45309' },
   '.cm-lp-hr': { display: 'inline-block', width: '100%', borderTop: '1px solid #e2e8f0', verticalAlign: 'middle' },
   '.cm-lp-embed': { display: 'inline-block', maxWidth: '100%', verticalAlign: 'top' },
   '.cm-lp-embed .drive-embed-img': { margin: '4px 0', cursor: 'text' },
@@ -565,7 +573,7 @@ const PREVIEW_THEME = EditorView.theme({
   '.cm-lp-prop': { display: 'flex', gap: '12px', alignItems: 'baseline' },
   '.cm-lp-prop-key': { flex: 'none', width: '84px', color: '#94a3b8' },
   '.cm-lp-prop-value': { minWidth: '0', color: '#334155', display: 'flex', flexWrap: 'wrap', gap: '4px' },
-  '.cm-lp-chip': { backgroundColor: '#ede9fe', color: '#6d28d9', borderRadius: '9999px', padding: '0 8px', fontSize: '12px' },
+  '.cm-lp-chip': { backgroundColor: '#fef3c7', color: '#b45309', borderRadius: '9999px', padding: '0 8px', fontSize: '12px' },
 });
 
 // ───────────────────────── 格式命令(工具栏与快捷键) ─────────────────────────
@@ -707,6 +715,33 @@ export function insertLink(view) {
     ? EditorSelection.range(range.from + label.length + 3, range.from + insert.length - 1)
     : EditorSelection.range(range.from + 1, range.from + 1 + label.length);
   view.dispatch({ changes: { from: range.from, to: range.to, insert }, selection, scrollIntoView: true, userEvent: 'input.format' });
+  view.focus();
+  return true;
+}
+
+/**
+ * @description 插入嵌入(引用的图文 / 视频 / 网页 `![[data:…]]` 等)：每条占一行，插在光标所在行后面(光标在空行上就占用这一行)，
+ *   光标停在最后一条后面。只读时不插。
+ * @keyword-cn 插入嵌入, 插入引用
+ * @keyword-en insert-embeds, insert-references
+ * @param {EditorView} view 编辑器。
+ * @param {string[]} targets 嵌入目标(`data:article/5`、`图片.png`…)，不带 `![[ ]]`。
+ * @returns {boolean} 插入了为 true。
+ */
+export function insertEmbedLines(view, targets) {
+  const { state } = view;
+  if (state.readOnly || !targets.length) return false;
+  const block = targets.map((target) => `![[${target}]]`).join('\n');
+  const line = state.doc.lineAt(state.selection.main.head);
+  const blank = !line.text.trim();
+  const from = blank ? line.from : line.to;
+  const insert = blank ? block : `\n${block}`;
+  view.dispatch({
+    changes: { from, to: line.to, insert },
+    selection: { anchor: from + insert.length },
+    scrollIntoView: true,
+    userEvent: 'input.embed',
+  });
   view.focus();
   return true;
 }

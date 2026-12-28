@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import {
@@ -7,6 +7,10 @@ import {
   type DouyinSceneStyle,
   type DouyinTopicEntity,
 } from '../entities/douyin-workbench.entity.js';
+import {
+  resolveSceneTemplateDir,
+  sceneAvailability,
+} from './douyin-video-scene-availability.js';
 import {
   drawBubble,
   drawPin,
@@ -61,6 +65,8 @@ export interface DouyinSceneTemplate {
   base: DouyinSceneStyle;
   /** 页面阶段字幕色调：浅色页面上深色字 `dark`、深色页面上白字 `light` */
   tone: 'dark' | 'light';
+  /** 每段都排成页面（标题 + 窗口视频 + 小字），不用满屏互切和宫格；人物讲解段照旧整段满屏 */
+  pageOnly: boolean;
   transition: { type: 'slideup' | 'fadeblack' | 'fade'; duration: number };
   colors: Record<string, string>;
   background: {
@@ -70,7 +76,12 @@ export interface DouyinSceneTemplate {
     patternAlpha: number;
     gap: number;
     /** 用本段照片放大模糊压暗做底（胶片相纸那种） */
-    photo?: { blur: number; brightness: number };
+    photo?: {
+      blur: number;
+      brightness: number;
+      /** 成片里换成正在播放的本段视频的模糊画面，跟着视频动；有纸纹或相纸时不生效 */
+      live: boolean;
+    };
   };
   window: {
     side: number;
@@ -82,8 +93,12 @@ export interface DouyinSceneTemplate {
     fit: 'fit' | 'fill';
     /** 横图最扁到多少（宽 / 高），更扁的裁两边 */
     maxRatio: number;
-    /** 窗口在剩下的空间里竖向居中（最多往下挪 160） */
+    /** 竖图最窄到多少（宽 / 高），更窄的裁上下 */
+    minRatio: number;
+    /** 窗口在剩下的空间里竖向居中（最多往下挪 160；标题贴窗口时不限） */
     center: boolean;
+    /** 窗口要不要从上往下展开入场；`false` 时视频从第一帧就在 */
+    reveal: boolean;
     card?: {
       color: string;
       inset: number;
@@ -106,6 +121,10 @@ export interface DouyinSceneTemplate {
     tilt: number;
     stagger: number;
     spacing: number;
+    /** 标题贴着窗口上沿往上排（`top` 是两行标题时的最高位置），窗口中心不随标题行数和画面比例跳动 */
+    hug: boolean;
+    /** `cascade` 逐字弹入，之后隔几秒起一次波浪；只对没有描边、荧光笔底和倾斜的标题生效 */
+    motion: 'none' | 'cascade';
     highlight?: { color: string; alpha: number; height: number };
   };
   /** 杂志页上的贴纸与文字（店名、段号、小字、英文小字……），按顺序排 */
@@ -128,7 +147,7 @@ export interface DouyinSceneTemplate {
 export type SceneTemplateFont = keyof DouyinSceneFonts;
 
 /**
- * @description 贴纸与文字摆放的锚点：画布四角与上下边中点、窗口四角与上下边中点、相纸下沿两角与中点、标题第一行末尾、标题下方、店名后面。
+ * @description 贴纸与文字摆放的锚点：画布四角与上下边中点、窗口四角与上下边中点、相纸下沿两角与中点、标题第一行末尾、标题上方、标题下方、店名后面。
  *   锚点在右边的元素右边缘对齐锚点，在下边的元素下边缘对齐锚点，在中点的元素居中对齐，其余左上角对齐，再加 `dx` / `dy`。
  * @keyword-cn 摆放锚点, 对齐规则
  * @keyword-en placement-anchor, alignment-rule
@@ -150,6 +169,7 @@ export const SCENE_TEMPLATE_ANCHORS = [
   'card-bottom-right',
   'card-bottom-center',
   'title-end',
+  'title-above',
   'title-below',
   'brand-end',
 ] as const;
@@ -197,6 +217,8 @@ export interface SceneTemplateBadge {
   dy: number;
   delay: number;
   enter: 'rise' | 'fade';
+  /** `pop` 弹出来，之后隔几秒轻轻跳两下 */
+  motion: 'none' | 'pop';
 }
 
 export const SCENE_TEMPLATE_DECORATIONS = [
@@ -331,6 +353,7 @@ function readBadge(
     dy: num(r.dy, -1920, 1920, fallback.dy ?? 0),
     delay: num(r.delay, 0, 4, fallback.delay ?? 0.3),
     enter: pick(r.enter, ['rise', 'fade'] as const, fallback.enter ?? 'fade'),
+    motion: pick(r.motion, ['none', 'pop'] as const, 'none'),
   };
 }
 
@@ -413,6 +436,7 @@ export function readSceneTemplate(raw: unknown, id: string): DouyinSceneTemplate
     scriptHint: text(r.scriptHint, 120),
     base: pick(r.base, DOUYIN_SCENE_STYLES, 'white'),
     tone: pick(r.tone, ['dark', 'light'] as const, 'dark'),
+    pageOnly: r.pageOnly === true,
     transition: {
       type: pick(transition.type, ['slideup', 'fadeblack', 'fade'] as const, 'slideup'),
       duration: num(transition.duration, 0.2, 1.2, 0.45),
@@ -429,6 +453,7 @@ export function readSceneTemplate(raw: unknown, id: string): DouyinSceneTemplate
             photo: {
               blur: num(photo.blur, 10, 120, 60),
               brightness: num(photo.brightness, 0.1, 1, 0.35),
+              live: photo.live === true,
             },
           }
         : {}),
@@ -439,7 +464,9 @@ export function readSceneTemplate(raw: unknown, id: string): DouyinSceneTemplate
       bottom: num(win.bottom, 900, 1900, 1480),
       fit: pick(win.fit, ['fit', 'fill'] as const, 'fit'),
       maxRatio: num(win.maxRatio, 0.8, 2.4, 16 / 9),
+      minRatio: num(win.minRatio, 0.3, 1.2, 0.3),
       center: win.center === true,
+      reveal: win.reveal !== false,
       ...(card
         ? {
             card: {
@@ -484,6 +511,8 @@ export function readSceneTemplate(raw: unknown, id: string): DouyinSceneTemplate
       tilt: num(t.tilt, -12, 12, 0),
       stagger: num(t.stagger, -160, 160, 0),
       spacing: num(t.spacing, -0.05, 0.6, 0.02),
+      hug: t.hug === true,
+      motion: pick(t.motion, ['none', 'cascade'] as const, 'none'),
       ...(highlight
         ? {
             highlight: {
@@ -536,21 +565,6 @@ export function readSceneTemplate(raw: unknown, id: string): DouyinSceneTemplate
     .digest('hex')
     .slice(0, 12);
   return { ...template, hash };
-}
-
-/**
- * @description 预设模板文件所在目录：源码与编译产物里模块目录下的 `scene-templates/`，找不到时按工作目录找（打包脚本、预览）。
- * @keyword-cn 模板目录, 预设文件位置
- * @keyword-en template-dir, preset-files
- * @returns 第一个存在的目录，都不存在时为 undefined。
- */
-export function resolveSceneTemplateDir(): string | undefined {
-  const candidates = [
-    join(__dirname, '..', 'scene-templates'),
-    join(process.cwd(), 'src', 'modules', 'douyin-workbench', 'scene-templates'),
-    join(process.cwd(), 'dist', 'modules', 'douyin-workbench', 'scene-templates'),
-  ];
-  return candidates.find((dir) => existsSync(dir));
 }
 
 let cached: { signature: string; templates: DouyinSceneTemplate[]; errors: string[] } | null = null;
@@ -608,17 +622,33 @@ export function loadSceneTemplatesWithErrors(dir = resolveSceneTemplateDir()): {
 }
 
 /**
- * @description 读全部可用的预设模板。
- * @keyword-cn 读预设模板, 模板列表
- * @keyword-en load-scene-templates, template-list
+ * @description 读启用的预设模板（见 `sceneAvailability`），按启用清单的顺序排，第一个是默认模板；停用的模板文件还在目录里，但这里不给。
+ * @keyword-cn 启用的模板, 模板列表
+ * @keyword-en enabled-scene-templates, template-list
  * @returns 模板。
  */
 export function loadSceneTemplates(): DouyinSceneTemplate[] {
-  return loadSceneTemplatesWithErrors().templates;
+  const { templates } = loadSceneTemplatesWithErrors();
+  const enabled = sceneAvailability().templates;
+  if (!enabled) return templates;
+  return enabled
+    .map((id) => templates.find((template) => template.id === id))
+    .filter((template): template is DouyinSceneTemplate => Boolean(template));
 }
 
 /**
- * @description 按 ID 找一份预设模板，找不到（ID 为空、文件删了或写坏了）返回 undefined。
+ * @description 写脚本时给 AI 挑的模板：只启用了一套、也没有内置风格可选时没什么可挑的，返回空（不占提示词，出片直接用默认模板）。
+ * @keyword-cn 可挑的模板, AI挑模板
+ * @keyword-en pickable-scene-templates, ai-template-pick
+ * @returns 模板。
+ */
+export function pickableSceneTemplates(): DouyinSceneTemplate[] {
+  const templates = loadSceneTemplates();
+  return templates.length > 1 || sceneAvailability().styles.length ? templates : [];
+}
+
+/**
+ * @description 按 ID 找一份启用的预设模板，找不到（ID 为空、停用了、文件删了或写坏了）返回 undefined。
  * @keyword-cn 查预设模板, 模板ID
  * @keyword-en find-scene-template, template-id
  * @param id 模板 ID。
@@ -631,7 +661,7 @@ export function findSceneTemplate(id?: string | null): DouyinSceneTemplate | und
 
 /**
  * @description 这条脚本现在该用的预设模板（与排版时的取法一致，只是没有本次手动选择）：用户手动换过风格时只看他选的（换成内置风格就没有模板），
- *   否则先看上次排版用的，再看写脚本时 AI 挑的；模板文件不在了返回 undefined。
+ *   否则先看上次排版用的，再看写脚本时 AI 挑的；模板停用了或文件不在了就当没有。没有模板而内置风格也全停用时，用默认模板（启用清单第一个）。
  * @keyword-cn 当前预设模板, 模板优先级
  * @keyword-en active-scene-template, template-precedence
  * @param topic 子选题。
@@ -641,8 +671,14 @@ export function activeSceneTemplate(
   topic: Pick<DouyinTopicEntity, 'videoScenes' | 'storeVisit'>,
 ): DouyinSceneTemplate | undefined {
   const scenes = topic.videoScenes;
-  if (scenes?.styleSource === 'user') return findSceneTemplate(scenes.template);
-  return findSceneTemplate(scenes?.template ?? topic.storeVisit?.sceneTemplate);
+  const id =
+    scenes?.styleSource === 'user'
+      ? scenes.template
+      : (scenes?.template ?? topic.storeVisit?.sceneTemplate);
+  return (
+    findSceneTemplate(id) ??
+    (sceneAvailability().styles.length ? undefined : loadSceneTemplates()[0])
+  );
 }
 
 /**
@@ -720,6 +756,7 @@ export function templateColors(
 /**
  * @description 模板的杂志窗口：标题块下面（`gap` 可为负，标题压窗口上沿），左右留 `side`；`fit` 按画面比例铺宽（横图最扁到 `maxRatio`，竖图放不下时缩窄居中），
  *   `fill` 铺满到 `bottom`；有相纸时让出相纸边与下沿。`center` 时在剩下的空间里竖向居中（最多往下挪 160）。
+ *   标题贴窗口（`title.hug`）时一律按两行标题留位置、居中不限距离，各段窗口中心都在同一处，标题再贴着窗口往上排。
  * @keyword-cn 模板窗口, 照片窗口
  * @keyword-en template-window, photo-window
  * @param template 模板。
@@ -734,19 +771,21 @@ export function templateWindow(
 ): Rect {
   const { width: W, height: H } = DOUYIN_SCENE_CANVAS;
   const w = template.window;
-  const lines = Math.max(1, titleLines);
+  const { hug } = template.title;
+  const lines = hug ? 2 : Math.max(1, titleLines);
   const inset = w.card?.inset ?? 0;
   const foot = w.card?.foot ?? 0;
   const top = even(template.title.top + lines * template.title.step + w.gap + inset);
   const width = even(W - w.side * 2 - inset * 2);
-  const x = even((W - width) / 2);
+  // 不用 even：它最小给 2，左右不留边（满宽）时窗口会出画布
+  const x = Math.round((W - width) / 4) * 2;
   const room = Math.max(360, Math.min(w.bottom, H - 40) - foot - inset - top);
   if (w.fit === 'fill') return { x, y: top, width, height: even(room) };
   const safe = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
-  const fitted = fitWindow(x, top, width, Math.min(safe, w.maxRatio), room);
+  const fitted = fitWindow(x, top, width, Math.max(w.minRatio, Math.min(safe, w.maxRatio)), room);
   if (!w.center) return fitted;
   const slack = Math.max(0, room - fitted.height);
-  return { ...fitted, y: even(top + Math.min(160, slack / 2)) };
+  return { ...fitted, y: even(top + (hug ? slack / 2 : Math.min(160, slack / 2))) };
 }
 
 /** 摆放时要知道的位置：窗口、相纸、标题块、店名 */
@@ -820,6 +859,11 @@ function anchorPoint(
       return ctx.title
         ? { x: ctx.title.firstRight, y: ctx.title.top, align: 'top-left' }
         : null;
+    case 'title-above':
+      if (!ctx.title) return null;
+      return ctx.title.centered
+        ? { x: W / 2, y: ctx.title.top, align: 'bottom-center' }
+        : { x: ctx.title.left, y: ctx.title.top, align: 'bottom-left' };
     case 'title-below':
       if (!ctx.title) return null;
       return ctx.title.centered
@@ -1225,9 +1269,64 @@ async function renderTitleLine(
 }
 
 /**
+ * @description 一行标题逐字切开的横坐标（图里的像素，取偶数，不含两头）：第 k 个字的右边缘等于前 k 个字单独排出来的宽度，
+ *   从那里往右找到下一个字的左边缘，切在两者中间；标题因为太宽缩小过时按比例换算。
+ * @keyword-cn 逐字切点, 标题切字
+ * @keyword-en glyph-cells, split-title-glyphs
+ * @param template 模板（字体与字距）。
+ * @param value 这行标题。
+ * @param size 字号。
+ * @param picture 排好的这行标题（没有描边和倾斜）。
+ * @param fonts 字体。
+ * @returns 切点，只有一个字时为空。
+ */
+export async function titleCells(
+  template: DouyinSceneTemplate,
+  value: string,
+  size: number,
+  picture: ScenePicture,
+  fonts: DouyinSceneFonts,
+): Promise<number[]> {
+  const { font, spacing } = template.title;
+  const glyphs = Array.from(glyphSafe(value, font).trim());
+  const widths: number[] = [];
+  for (let count = 1; count <= glyphs.length; count += 1) {
+    const prefix = await renderSceneText({
+      text: glyphs.slice(0, count).join(''),
+      font: fonts[font],
+      size,
+      color: '#FFFFFF',
+      spacing,
+    });
+    widths.push(prefix?.width ?? 0);
+  }
+  const scale = picture.width / Math.max(1, widths[widths.length - 1] ?? 1);
+  const { data, info } = await sharp(picture.png)
+    .ensureAlpha()
+    .extractChannel('alpha')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const inked = (x: number) => {
+    for (let y = 0; y < info.height; y += 1)
+      if (data[y * info.width + x] > 16) return true;
+    return false;
+  };
+  const cells: number[] = [];
+  for (const width of widths.slice(0, -1)) {
+    const right = Math.round(width * scale);
+    let left = right;
+    while (left < info.width - 1 && !inked(left)) left += 1;
+    const cut = even((right + left) / 2);
+    if (cut > (cells[cells.length - 1] ?? 0) && cut < info.width) cells.push(cut);
+  }
+  return cells;
+}
+
+/**
  * @description 按预设模板排一段场景的图层（与 `layoutSceneLayers` 同一套输出，合成端不用改）：
  *   - 杂志页（`magazine` / `magazine-full` / `full-magazine`）：底图层（纸纹 / 照片模糊底 + 斜垫纸 + 相纸），标题逐行上滑进来，再按顺序排 `page` 里的文字元素和 `decorations` 装饰；
  *   - 满屏阶段（`magazine-full` / `full-magazine` / `full`）：左上角 `tag` 章节标签；人物讲解段改成左下角 `presenter` 出镜人标签，4 秒后淡出；
+ *     模板写了动法（底图 `live`、标题 `cascade`、贴纸 `pop`）时图层带上 `motion` 与它要的参数，桌面端合成时动起来；
  *   - 宫格：底图层给每格垫相纸边，页眉是店名元素、一行标题与小字元素，格子上是 `label` 标签。
  * @keyword-cn 按模板排版, 通用排版器
  * @keyword-en layout-template-layers, recipe-renderer
@@ -1374,7 +1473,19 @@ export async function layoutTemplateLayers(
       : undefined,
     input.photo,
   );
-  if (back) layers.push({ png: back, x: 0, y: 0, start: 0, enter: 'fade', phase: 'back' });
+  const { photo: scenery, pattern } = template.background;
+  if (back)
+    layers.push({
+      png: back,
+      x: 0,
+      y: 0,
+      start: 0,
+      enter: 'fade',
+      phase: 'back',
+      ...(scenery?.live && pattern === 'none' && !card
+        ? { motion: 'live' as const, blur: scenery.blur, brightness: scenery.brightness }
+        : {}),
+    });
   const page = (start: number, enter: 'rise' | 'fade') => ({ start, enter, phase: 'page' as const });
 
   const ctx: AnchorContext = { window, card };
@@ -1383,6 +1494,11 @@ export async function layoutTemplateLayers(
   const stagger = Math.abs(t.stagger) * Math.max(0, lines.length - 1);
   const avail = t.align === 'center' ? W - t.side * 2 : W - t.side - MARGIN - stagger;
   const size = titleSize(lines, avail, t.max);
+  const titleTop = t.hug
+    ? window.y - (cardSpec?.inset ?? 0) - template.window.gap - lines.length * t.step
+    : t.top;
+  const cascade = t.motion === 'cascade' && !t.stroke && !t.highlight && !t.tilt;
+  let glyphs = 0;
   for (const [order, line] of lines.entries()) {
     const picture = await renderTitleLine(template, line, size, avail + 40, fonts, color);
     if (!picture) continue;
@@ -1393,14 +1509,21 @@ export async function layoutTemplateLayers(
         ? (W - width) / 2
         : t.side - picture.pad + order * t.stagger;
     const x = Math.max(8 - picture.pad, Math.min(W - 8 - width + picture.pad, left));
-    const y = t.top - picture.pad + order * t.step;
-    layers.push(placed(picture, x, y, page(0.12 + order * 0.1, 'rise')));
+    const y = titleTop - picture.pad + order * t.step;
+    if (cascade) {
+      // 下一行接着上一行最后一个字往下弹（桌面端每个字晚 0.06 秒）
+      const cells = await titleCells(template, line, size, picture, fonts);
+      layers.push(
+        placed(picture, x, y, { ...page(Number((0.1 + glyphs * 0.06).toFixed(2)), 'rise'), motion: 'cascade', cells }),
+      );
+      glyphs += cells.length + 1;
+    } else layers.push(placed(picture, x, y, page(0.12 + order * 0.1, 'rise')));
     const face = { left: x + picture.pad, right: x + width - picture.pad, bottom: y + height - picture.pad };
     ctx.title = ctx.title
       ? { ...ctx.title, left: Math.min(ctx.title.left, face.left), bottom: face.bottom }
       : {
           left: face.left,
-          top: t.top,
+          top: titleTop,
           firstRight: face.right,
           bottom: face.bottom,
           centered: t.align === 'center',
@@ -1413,7 +1536,14 @@ export async function layoutTemplateLayers(
     if (!picture) continue;
     const spot = placeAt(picture, badge, ctx, true);
     if (!spot) continue;
-    layers.push(placed(picture, spot.x, spot.y, page(badge.delay + order * 0.02, badge.enter)));
+    layers.push(
+      placed(picture, spot.x, spot.y, {
+        ...page(badge.delay + order * 0.02, badge.enter),
+        ...(badge.motion === 'pop'
+          ? { motion: 'pop' as const, width: picture.width, height: picture.height }
+          : {}),
+      }),
+    );
     if (badge === brandBadge) ctx.brand = { right: spot.x + spot.width, top: spot.y };
   }
 

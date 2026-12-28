@@ -104,7 +104,7 @@
   - `cancel`: 写 `cancelRequested=true`,pending 态直接置 cancelled /cancel job
   - `remove`: 删除一条任务记录(仅限完成/失败/取消态)/delete job record
   - `processJob`: 进程内串行入口(等待当前任务结束后才跑下一个)/sequential processing entry
-  - `runJob`: 主流水线 — 打开 zip → 读取客户端清单 → 枚举图片 entry → 逐张解压 → 按清单跳过或回退服务端压缩/读尺寸 → 生成缩略图 → 每 20 张 flush 到 `GalleryService.createMany` /run zip import pipeline
+  - `runJob`: 主流水线 — 打开 zip → 读取客户端清单 → 枚举图片 entry → 逐张解压 → 按清单跳过或回退服务端压缩/读尺寸 → 生成缩略图 → 每 20 张以用户上传来源写入 `GalleryService.createMany` /run zip import pipeline
   - `shouldCancel`: 实时从 db 取 `cancelRequested` 标志 /check cancel flag
   - `finalizeFailed` / `finalizeCancelled`: 写终态 + 清理 zip 临时文件 /finalize failed or cancelled
   - `isImageEntry`: 按扩展名筛选 zip 内的图片条目(忽略 `__MACOSX/` 和 `._` 元数据)/filter image entry

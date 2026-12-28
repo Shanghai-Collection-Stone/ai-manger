@@ -2,9 +2,9 @@ import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 
 /**
- * @description 团队记忆笔记的前端纯函数：标题、链接名称键(与后端 noteLinkKey 一致)、frontmatter 拆分、大纲、
+ * @description Amber 笔记的前端纯函数：标题、链接名称键(与后端 noteLinkKey 一致)、frontmatter 拆分、大纲、
  *   `[[链接]]` / `![[嵌入]]` / `#标签` 渲染成可点击的 HTML、编辑器里 `[[` 补全的上下文判断。
- *   网页后台、独立页与桌面端「团队记忆」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
+ *   网页后台、独立页与桌面端「Amber」板块共用(桌面端副本在 xhs-manger `src/workbench/views/drive/`，改动请两边同步)。
  * @keyword-cn 记忆笔记渲染, 双链解析, 共用组件
  * @keyword-en memory-note-render, wikilink, shared-component
  */
@@ -13,7 +13,7 @@ import { marked } from 'marked';
 const WIKILINK = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 /** @type {RegExp} 正文 #标签(前面是行首、空白或标点)，与后端一致。 */
 const INLINE_TAG = /(^|[\s(（[【,，;；])#([\p{L}\p{N}_-]+)/gu;
-/** @type {RegExp} 业务数据引用 `data:类型/id`。 */
+/** @type {RegExp} 引用(图文、视频、网页、作品数据) `data:类型/id`。 */
 const DATA_TARGET = /^data:([a-z][a-z0-9-]{0,39})\/([A-Za-z0-9_-]{1,64})$/;
 
 /** @type {Record<string, string>} 扩展名到附件类别(只管能内嵌展示的)。 */
@@ -190,13 +190,26 @@ function escapeHtml(value) {
  * @keyword-cn 数字简写
  * @keyword-en compact-count
  */
-function countText(value) {
+export function countText(value) {
   return value >= 10000 ? `${(value / 10000).toFixed(value >= 100000 ? 0 : 1)}万` : String(value);
 }
 
+/** @type {Record<string, string>} 引用类型的小图标(行内标签用)。 */
+const REF_EMOJI = { article: '📄', 'xhs-topic': '📄', video: '🎬', 'douyin-work': '🎬', 'douyin-topic': '🎬', link: '🔗', knowledge: '💡' };
+
 /**
- * @description 业务数据卡片换成 HTML：嵌入(`![[data:…]]`)是一张卡片(封面或成片、标题、状态、归属人、表现数据、开头、作品链接)，
- *   普通链接(`[[data:…]]`)是一个带标题和状态的小标签；没找到时标出来。
+ * @description 引用的小图标
+ * @keyword-cn 引用图标
+ * @keyword-en reference-emoji
+ */
+function refEmoji(type) {
+  return REF_EMOJI[type] || '📊';
+}
+
+/**
+ * @description 引用卡片换成 HTML：嵌入(`![[data:…]]`)是一张卡片(封面或成片、标题、状态、归属人、表现数据、开头、原网页 / 作品链接)，
+ *   普通链接(`[[data:…]]`)是一个带标题和状态的小标签；没找到时标出来。外站封面不带 Referer(少被防盗链挡)。
+ *   卡片和标签都带 `data-ref`(`类型/ID`)，点了由界面弹出引用的完整内容。
  * @keyword-cn 数据卡片HTML
  * @keyword-en data-card-html
  * @param {object} card 接口返回的卡片。
@@ -207,10 +220,10 @@ function countText(value) {
 export function dataCardHtml(card, embed, alias = '') {
   const ref = escapeHtml(card.ref);
   if (!card.found)
-    return `<span class="drive-data-ref drive-data-missing" title="${ref}">📊 ${escapeHtml(alias || card.ref)}（${escapeHtml(card.label || '数据')}不存在或已删除）</span>`;
+    return `<span class="drive-data-ref drive-data-missing" data-ref="${ref}" title="${ref}">${refEmoji(card.type)} ${escapeHtml(alias || card.ref)}（${escapeHtml(card.label || '数据')}不存在或已删除）</span>`;
   const title = escapeHtml(alias || card.title || card.ref);
   const status = card.status ? `<span class="ddc-status">${escapeHtml(card.status)}</span>` : '';
-  if (!embed) return `<span class="drive-data-ref" title="${escapeHtml(card.label)} ${ref}">📊 ${title}${status}</span>`;
+  if (!embed) return `<span class="drive-data-ref" data-ref="${ref}" title="${escapeHtml(card.label)}：点开看内容">${refEmoji(card.type)} ${title}${status}</span>`;
   const metrics = (card.metrics || []).map((metric) => `${escapeHtml(metric.label)} <b>${countText(metric.value)}</b>`).join(' · ');
   const when = (value) => (value ? escapeHtml(String(value).slice(0, 10)) : '');
   const meta = [
@@ -220,13 +233,13 @@ export function dataCardHtml(card, embed, alias = '') {
   const media = card.videoUrl
     ? `<video class="ddc-media" src="${escapeHtml(card.videoUrl)}"${card.coverUrl ? ` poster="${escapeHtml(card.coverUrl)}"` : ''} controls preload="metadata"></video>`
     : card.coverUrl
-      ? `<img class="ddc-media" src="${escapeHtml(card.coverUrl)}" alt="">`
+      ? `<img class="ddc-media" src="${escapeHtml(card.coverUrl)}" alt="" referrerpolicy="no-referrer">`
       : '';
   const link = /^https?:\/\//i.test(card.link || '')
-    ? `<span class="ddc-open" data-open-url="${escapeHtml(card.link)}">打开作品 ↗</span>`
+    ? `<span class="ddc-open" data-open-url="${escapeHtml(card.link)}">${card.type === 'link' ? '打开原网页' : '打开作品'} ↗</span>`
     : '';
   return [
-    `<span class="drive-data-card" data-ref="${ref}">`,
+    `<span class="drive-data-card" data-ref="${ref}" title="点开看引用的内容">`,
     media,
     '<span class="ddc-body">',
     `<span class="ddc-head"><span class="ddc-label">${escapeHtml(card.label)}</span><span class="ddc-title">${title}</span>${status}</span>`,
@@ -308,7 +321,7 @@ function linkHtml(bang, inner, context) {
   if (data) {
     const card = context.dataCard(`${data[1]}/${data[2]}`);
     if (card) return dataCardHtml(card, Boolean(bang), alias);
-    return `<span class="drive-data-ref" title="业务数据引用：${escapeHtml(target)}">📊 ${escapeHtml(alias || `${data[1]}/${data[2]}`)}</span>`;
+    return `<span class="drive-data-ref" data-ref="${escapeHtml(`${data[1]}/${data[2]}`)}" title="引用：${escapeHtml(target)}">${refEmoji(data[1])} ${escapeHtml(alias || `${data[1]}/${data[2]}`)}</span>`;
   }
   const hit = context.resolve(target);
   const sized = /^\d+(x\d+)?$/.test(alias);
@@ -366,12 +379,22 @@ function replaceLine(line, context) {
 /** @type {object} 渲染结果的净化规则：放行音视频与点击用的 data 属性。 */
 const SANITIZE = {
   ADD_TAGS: ['video', 'audio'],
-  ADD_ATTR: ['controls', 'preload', 'poster', 'data-note-open', 'data-note-create', 'data-tag', 'data-ref', 'data-open-url'],
+  ADD_ATTR: [
+    'controls',
+    'preload',
+    'poster',
+    'referrerpolicy',
+    'data-note-open',
+    'data-note-create',
+    'data-tag',
+    'data-ref',
+    'data-open-url',
+  ],
 };
 
 /**
  * @description 笔记渲染成净化过的 HTML：去掉属性块，`[[链接]]` 变成可点的链接(没建的标成虚线)，
- *   `![[图片/视频/音频]]` 内嵌展示，其他嵌入显示成文件卡片，`![[data:类型/id]]` 显示成业务数据卡片(取到数据前是一个小标签)，
+ *   `![[图片/视频/音频]]` 内嵌展示，其他嵌入显示成文件卡片，`![[data:类型/id]]` 显示成引用卡片(图文、视频、网页、作品；取到数据前是一个小标签)，
  *   `#标签` 可点；代码块原样保留。
  * @keyword-cn 渲染笔记
  * @keyword-en render-note
@@ -460,13 +483,16 @@ export const NOTE_CSS = `
 .drive-md img{max-width:100%}
 .drive-md hr{border:0;border-top:1px solid #e2e8f0;margin:1em 0}
 .drive-md table{border-collapse:collapse}.drive-md th,.drive-md td{border:1px solid #e2e8f0;padding:4px 8px}
-.drive-md .drive-link{color:#7c3aed;cursor:pointer;text-decoration:none;border-bottom:1px solid #ddd6fe}
-.drive-md .drive-link:hover{background:#f5f3ff}
-.drive-md .drive-link-missing{color:#a78bfa;border-bottom:1px dashed #c4b5fd}
+.drive-md .drive-link{color:#b45309;cursor:pointer;text-decoration:none;border-bottom:1px solid #fde68a}
+.drive-md .drive-link:hover{background:#fffbeb}
+.drive-md .drive-link-missing{color:#f59e0b;border-bottom:1px dashed #fcd34d}
 .drive-md .drive-tag{color:#0369a1;background:#e0f2fe;border-radius:9999px;padding:0 6px;font-size:.88em;cursor:pointer}
 .drive-md .drive-data-ref{color:#047857;background:#ecfdf5;border-radius:4px;padding:0 6px;font-size:.9em}
 .drive-md .drive-data-ref .ddc-status{margin-left:6px;color:#065f46;font-size:.85em;opacity:.8}
 .drive-md .drive-data-missing{color:#94a3b8;background:#f1f5f9}
+.drive-md [data-ref]{cursor:pointer}
+.drive-md .drive-data-ref:hover{background:#d1fae5}
+.drive-md .drive-data-card:hover{border-color:#6ee7b7}
 .drive-md .drive-data-card{display:flex;gap:12px;margin:.6em 0;padding:10px;border:1px solid #d1fae5;border-radius:8px;background:#f8fffb;line-height:1.55}
 .drive-md .drive-data-card .ddc-media{flex:none;width:120px;max-height:200px;object-fit:cover;border-radius:6px;background:#000;margin:0}
 .drive-md .drive-data-card .ddc-body{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px}
@@ -483,5 +509,5 @@ export const NOTE_CSS = `
 .drive-md .drive-embed-media{display:block;max-width:100%;max-height:70vh;border-radius:6px;margin:.5em 0;background:#000}
 .drive-md .drive-embed-audio{display:block;width:100%;margin:.5em 0}
 .drive-md .drive-embed-file{display:inline-flex;align-items:center;gap:4px;border:1px solid #e2e8f0;border-radius:6px;padding:2px 8px;cursor:pointer;background:#f8fafc}
-.drive-md .drive-embed-file:hover{border-color:#a78bfa}
+.drive-md .drive-embed-file:hover{border-color:#f59e0b}
 `;
