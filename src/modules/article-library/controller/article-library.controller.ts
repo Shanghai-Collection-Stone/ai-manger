@@ -17,6 +17,11 @@ import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { ArticleLibraryService } from '../services/article-library.service.js';
 import { ArticleService } from '../services/article.service.js';
+import {
+  ArticleTrashService,
+  isTopicDraftArticle,
+} from '../services/article-trash.service.js';
+import { readTrashIds } from '../../media-trash/media-trash.js';
 import { AdminService } from '../../admin/services/admin.service.js';
 import type {
   ArticleLibraryPushConfig,
@@ -46,6 +51,7 @@ export class ArticleLibraryController {
     private readonly article: ArticleService,
     private readonly adminService: AdminService,
     private readonly config: ConfigService,
+    private readonly trash: ArticleTrashService,
   ) {}
 
   /**
@@ -153,6 +159,77 @@ export class ArticleLibraryController {
     return { items: enriched, total };
   }
 
+  // ───── 回收站（要排在 :libraryId 路由之前） ─────────────────────────────────
+
+  /**
+   * @description 分页列出当前租户回收站里的文章与总数
+   * @keyword-cn 文章回收站列表接口
+   * @keyword-en list-article-trash-endpoint
+   */
+  @Get('trash')
+  async listTrash(
+    @Query('limit') limit: string | undefined,
+    @Query('offset') offset: string | undefined,
+    @Req() req: Request,
+  ) {
+    const scope = await this.resolveAuthScope(req);
+    return this.trash.list(scope.tenantId, {
+      limit: limit ? Number(limit) : undefined,
+      offset: offset ? Number(offset) : undefined,
+    });
+  }
+
+  /**
+   * @description 批量把文章移入回收站，正被小程序领取的计入失败数
+   * @keyword-cn 文章移入回收站接口, 批量操作
+   * @keyword-en move-article-to-trash-endpoint, batch-trash
+   */
+  @Post('trash/move')
+  async moveToTrash(@Body() body: { ids?: unknown }, @Req() req: Request) {
+    const scope = await this.resolveAuthScope(req);
+    const ids = readTrashIds(body?.ids, '请选择要操作的文章');
+    const deletedIds = await this.trash.move(scope.tenantId, ids);
+    return {
+      ok: deletedIds.length > 0,
+      deleted: deletedIds.length,
+      failed: new Set(ids).size - deletedIds.length,
+      deletedIds,
+    };
+  }
+
+  /**
+   * @description 批量恢复回收站文章，原库已删除的返回实际落点
+   * @keyword-cn 恢复文章接口, 恢复落点
+   * @keyword-en restore-article-endpoint, restore-fallback-library
+   */
+  @Post('trash/restore')
+  async restoreTrash(@Body() body: { ids?: unknown }, @Req() req: Request) {
+    const scope = await this.resolveAuthScope(req);
+    return this.trash.restore(
+      { tenantId: scope.tenantId, username: scope.user.username },
+      readTrashIds(body?.ids, '请选择要操作的文章'),
+    );
+  }
+
+  /**
+   * @description 彻底清除指定文章，或显式传 all 清空回收站
+   * @keyword-cn 彻底清除文章接口, 清空回收站
+   * @keyword-en purge-article-endpoint, empty-article-trash
+   */
+  @Post('trash/purge')
+  async purgeTrash(
+    @Body() body: { ids?: unknown; all?: boolean },
+    @Req() req: Request,
+  ) {
+    const scope = await this.resolveAuthScope(req);
+    return this.trash.purge(
+      scope.tenantId,
+      body?.all === true
+        ? undefined
+        : readTrashIds(body?.ids, '请选择要操作的文章'),
+    );
+  }
+
   /**
    * @description 获取单个文章库（含统计与缩略图）
    * @keyword-en article library detail endpoint
@@ -220,7 +297,8 @@ export class ArticleLibraryController {
   }
 
   /**
-   * @description 删除文章库（级联删除所属文章）
+   * @description 删除文章库，库内文章移入回收站并返回移入数量
+   * @keyword-cn 删除文章库接口, 库内文章移入回收站
    * @keyword-en article library delete endpoint
    */
   @Delete(':libraryId')
@@ -229,8 +307,11 @@ export class ArticleLibraryController {
     @Req() req: Request,
   ) {
     const scope = await this.resolveAuthScope(req);
-    const ok = await this.library.delete(Number(libraryId), scope.tenantId);
-    return { ok };
+    const id = Number(libraryId);
+    if (!(await this.library.get(id, scope.tenantId))) return { ok: false };
+    const trashed = await this.trash.moveLibrary(scope.tenantId, id);
+    const ok = await this.library.delete(id, scope.tenantId);
+    return { ok, trashed };
   }
 
   // ───── 文章 ────────────────────────────────────────────────────────────────
@@ -381,7 +462,8 @@ export class ArticleLibraryController {
   }
 
   /**
-   * @description 删除文章
+   * @description 把文章移出文章库：选题文章退回选题草稿，其余文章没有别处留底，移入回收站
+   * @keyword-cn 移出文章库接口, 退回草稿, 移入回收站
    * @keyword-en article delete endpoint
    */
   @Delete(':libraryId/articles/:articleId')
@@ -391,8 +473,13 @@ export class ArticleLibraryController {
     @Req() req: Request,
   ) {
     const scope = await this.resolveAuthScope(req);
-    const ok = await this.article.delete(Number(articleId), scope.tenantId);
+    const id = Number(articleId);
     void libraryId;
+    const article = await this.article.get(id, scope.tenantId);
+    if (!article) return { ok: false };
+    const ok = isTopicDraftArticle(article)
+      ? await this.article.delete(id, scope.tenantId)
+      : (await this.trash.move(scope.tenantId, [id])).length > 0;
     return { ok };
   }
 

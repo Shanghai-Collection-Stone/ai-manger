@@ -4118,6 +4118,7 @@ export class DouyinStoreVisitService implements OnModuleInit, OnModuleDestroy {
           'AI生成',
           opensource ? '自建MiniMax-H3' : '数眼智能',
         ],
+        origin: 'ai-clip' as const,
         durationSeconds: videoSeconds,
       };
       // 自建服务的成片下载要带 Key，不能登记外链，先下载到本机再入库

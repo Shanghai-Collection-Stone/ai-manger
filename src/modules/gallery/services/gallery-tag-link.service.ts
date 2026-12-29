@@ -365,8 +365,8 @@ export class GalleryTagLinkService {
    * @keyword-cn 标签总数统计, 作用域去重
    * @keyword-en count-distinct-tags, scope-distinct
    */
-  async countDistinctTags(scopeKey: string): Promise<number> {
-    const ids = await this.links.distinct('tagId', { scopeKey });
+  async countDistinctTags(scopeKey: string, excludeImageIds: number[] = []): Promise<number> {
+    const ids = await this.links.distinct('tagId', { scopeKey, ...(excludeImageIds.length ? { imageId: { $nin: excludeImageIds } } : {}) });
     return ids.length;
   }
 
@@ -378,6 +378,7 @@ export class GalleryTagLinkService {
   async listTagNames(input: {
     scopeKey?: string;
     imageIds?: number[];
+    excludeImageIds?: number[];
   }): Promise<string[]> {
     const filter: Filter<GalleryImageTagEntity> = {};
     if (input.scopeKey) filter.scopeKey = input.scopeKey;
@@ -385,6 +386,8 @@ export class GalleryTagLinkService {
       const ids = uniqueImageIds(input.imageIds);
       if (ids.length === 0) return [];
       filter.imageId = { $in: ids };
+    } else if (input.excludeImageIds?.length) {
+      filter.imageId = { $nin: input.excludeImageIds };
     }
     const tagIds = await this.links.distinct('tagId', filter);
     const nameById = await this.tagNamesByIds(tagIds);

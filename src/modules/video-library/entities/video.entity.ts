@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import type { MediaTrashState } from '../../media-trash/media-trash.js';
 
 /**
  * @description 视频记录实体。二进制存在 OSS，这里只留对象键与元数据——库里没有任何视频字节，
@@ -6,7 +7,7 @@ import { ObjectId } from 'mongodb';
  * @keyword-cn 视频实体, 视频记录
  * @keyword-en video-entity, video-record
  */
-export interface VideoEntity {
+export interface VideoEntity extends MediaTrashState {
   _id: ObjectId;
   /** @description 自增业务 ID，也是列表游标（`cursorId`）的取值。 */
   id: number;
@@ -34,6 +35,12 @@ export interface VideoEntity {
   note?: string;
   /** @description 所属分组 ID，null 表示未分组。 */
   groupId?: number | null;
+  /** @description 拍摄日期（YYYY-MM-DD），来自文件名识别或手动填写。 */
+  shotDate?: string;
+  /** @description 文件内容指纹，用于上传去重；旧记录没有。 */
+  fingerprint?: string;
+  /** @description 视频来源：上传、拼接成片或 AI 生成片段；旧记录没有。 */
+  origin?: VideoOrigin;
   /** @description 成片来自哪条脚本（抖音子选题 ID），选题绑定成片时由抖音工作台回写；普通上传为空。 */
   topicId?: number;
   topicPlatform?: 'douyin';
@@ -41,6 +48,36 @@ export interface VideoEntity {
   topicTitle?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * @description 视频来源；`final` 与 `ai-clip` 没指定分组时自动归入对应的系统分组。
+ * @keyword-cn 视频来源, 自动归组
+ * @keyword-en video-origin, auto-grouping
+ */
+export type VideoOrigin = 'upload' | 'final' | 'ai-clip';
+
+/**
+ * @description 视频列表与跨页全选共用的筛选条件。
+ * @keyword-cn 视频筛选条件, 组合搜索
+ * @keyword-en video-filter, combined-search
+ */
+export interface VideoFilter {
+  /** @description 分组 ID；`none` 表示未分组 */
+  groupId?: number | 'none';
+  tag?: string;
+  tags?: string[];
+  /** @description 多个标签的关系：全部满足（默认）或任意满足 */
+  tagMatch?: 'all' | 'any';
+  excludeTags?: string[];
+  /** @description 没有这些分类下任何标签的视频 */
+  missingCategoryIds?: string[];
+  /** @description 匹配名称、备注、标签与成片来源标题 */
+  keyword?: string;
+  /** @description 拍摄日期起止（含当天，YYYY-MM-DD） */
+  shotFrom?: string;
+  shotTo?: string;
+  orientation?: 'portrait' | 'landscape' | 'square';
 }
 
 /**
@@ -71,10 +108,13 @@ export interface VideoCreateInput {
   tags?: string[];
   note?: string;
   groupId?: number | null;
+  shotDate?: string;
+  fingerprint?: string;
+  origin?: VideoOrigin;
 }
 
 /**
- * @description 视频可改字段：名称、标签、备注、分组。对象键与地址不可改——改了就对不上 OSS 里的实体。
+ * @description 视频可改字段：名称、标签、备注、拍摄日期、分组。对象键与地址不可改——改了就对不上 OSS 里的实体。
  * @keyword-cn 视频更新入参
  * @keyword-en video-update-input
  */
@@ -84,4 +124,6 @@ export interface VideoUpdateInput {
   /** @description 备注，空串表示清掉 */
   note?: string;
   groupId?: number | null;
+  /** @description 拍摄日期，空串表示清掉 */
+  shotDate?: string;
 }

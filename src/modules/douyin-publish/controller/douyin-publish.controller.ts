@@ -21,10 +21,13 @@ import { AdminPoliciesGuard } from '../../admin/guards/policies.guard.js';
 import type { AdminRequest } from '../../admin/types/admin-request.types.js';
 import type { DouyinPublishScope } from '../entities/douyin-publish.entity.js';
 import { DouyinPublishLibraryService } from '../services/douyin-publish-library.service.js';
+import { DouyinPublishTrashService } from '../services/douyin-publish-trash.service.js';
 import { DouyinPublishWorkService } from '../services/douyin-publish-work.service.js';
 import {
   CreateDouyinPublishLibraryDto,
   CreateDouyinPublishWorkDto,
+  DouyinPublishTrashIdsDto,
+  PurgeDouyinPublishTrashDto,
   UpdateDouyinPublishLibraryDto,
   UpdateDouyinPublishWorkDto,
 } from './douyin-publish.dto.js';
@@ -47,6 +50,7 @@ export class DouyinPublishController {
   constructor(
     private readonly libraries: DouyinPublishLibraryService,
     private readonly works: DouyinPublishWorkService,
+    private readonly trash: DouyinPublishTrashService,
   ) {}
 
   /**
@@ -225,8 +229,8 @@ export class DouyinPublishController {
   }
 
   /**
-   * @description 删除没有有效租约的发布作品。
-   * @keyword-cn 删除发布作品接口
+   * @description 把没有有效租约的发布作品移入回收站。
+   * @keyword-cn 删除发布作品接口, 移入回收站
    * @keyword-en delete-publish-work-endpoint
    */
   @Delete('works/:id')
@@ -234,6 +238,78 @@ export class DouyinPublishController {
   async deleteWork(@Param('id') id: string, @Req() req: AdminRequest) {
     await this.works.remove(id, this.scopeOf(this.requireUser(req)));
     return { ok: true };
+  }
+
+  /**
+   * @description 分页列出当前用户回收站里的发布作品与总数。
+   * @keyword-cn 作品回收站列表接口
+   * @keyword-en list-work-trash-endpoint
+   */
+  @Get('trash')
+  @RequirePermission('read', 'DouyinWorkbench')
+  async listTrash(
+    @Query('limit') limit: string | undefined,
+    @Query('offset') offset: string | undefined,
+    @Req() req: AdminRequest,
+  ) {
+    return this.trash.list(this.scopeOf(this.requireUser(req)), {
+      limit: this.positiveInteger(limit, 40, 1, 100),
+      offset: this.positiveInteger(offset, 0, 0, Number.MAX_SAFE_INTEGER),
+    });
+  }
+
+  /**
+   * @description 批量把发布作品移入回收站，正被小程序领取的计入失败数。
+   * @keyword-cn 作品移入回收站接口, 批量操作
+   * @keyword-en move-work-to-trash-endpoint, batch-trash
+   */
+  @Post('trash/move')
+  @RequirePermission('delete', 'DouyinWorkbench')
+  async moveToTrash(
+    @Body() body: DouyinPublishTrashIdsDto,
+    @Req() req: AdminRequest,
+  ) {
+    const deletedIds = await this.trash.move(
+      this.scopeOf(this.requireUser(req)),
+      body.ids,
+    );
+    return {
+      ok: deletedIds.length > 0,
+      deleted: deletedIds.length,
+      failed: new Set(body.ids).size - deletedIds.length,
+      deletedIds,
+    };
+  }
+
+  /**
+   * @description 批量恢复回收站作品，原库已删除的返回实际落点。
+   * @keyword-cn 恢复作品接口, 恢复落点
+   * @keyword-en restore-work-endpoint, restore-fallback-library
+   */
+  @Post('trash/restore')
+  @RequirePermission('update', 'DouyinWorkbench')
+  async restoreTrash(
+    @Body() body: DouyinPublishTrashIdsDto,
+    @Req() req: AdminRequest,
+  ) {
+    return this.trash.restore(this.scopeOf(this.requireUser(req)), body.ids);
+  }
+
+  /**
+   * @description 彻底清除指定作品，或显式传 all 清空回收站。
+   * @keyword-cn 彻底清除作品接口, 清空回收站
+   * @keyword-en purge-work-endpoint, empty-work-trash
+   */
+  @Post('trash/purge')
+  @RequirePermission('delete', 'DouyinWorkbench')
+  async purgeTrash(
+    @Body() body: PurgeDouyinPublishTrashDto,
+    @Req() req: AdminRequest,
+  ) {
+    return this.trash.purge(
+      this.scopeOf(this.requireUser(req)),
+      body.all === true ? undefined : body.ids,
+    );
   }
 
   /**

@@ -84,6 +84,7 @@ export const ROLE_CATALOG: readonly RoleCatalogEntry[] = [
       { action: 'read', subject: 'OpsReport' },
       // AI 图库全量操作；数据仍按 token 用户与租户归属隔离
       { action: 'manage', subject: 'Gallery' },
+      { action: 'manage', subject: 'VideoLibrary' },
     ],
   },
   {
@@ -111,6 +112,7 @@ export const ROLE_CATALOG: readonly RoleCatalogEntry[] = [
       { action: 'manage', subject: 'Netdisk' },
       // 操作员日常出图要上传、整理和删除自己的图库素材，与接入权限前的可用范围一致
       { action: 'manage', subject: 'Gallery' },
+      { action: 'manage', subject: 'VideoLibrary' },
       { action: 'read', subject: 'Notice' },
       { action: 'manage', subject: 'NoticeRead' },
       // 客户端右上角「上报」按钮提交问题与本地错误日志

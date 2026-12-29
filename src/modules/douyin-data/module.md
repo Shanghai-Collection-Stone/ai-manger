@@ -45,7 +45,7 @@
 - `DouyinDataCrawlService.onModuleDestroy()` — 停止调度轮询 | keywords: 停止抖音抓取调度, 释放定时器, stop-douyin-crawl-scheduler, clear-timer
 - `DouyinDataCrawlService.crawlNow(workId,scope)` — 监控中作品立即抓一次，不改定时计划；冷却 429、并发 409 | keywords: 立即抓取, 手动触发抓取, crawl-now, manual-crawl-trigger
 - `DouyinDataCrawlService.tickScheduler()` — 每轮最多原子领取 20 条到期监控逐个处理 | keywords: 领取到期监控, 批量调度, claim-due-monitors, batch-scheduling
-- `DouyinDataCrawlService.processScheduled(monitor)` — 满 14 天结束、作品删除即停止、缺目标或 Key 记原因，否则抓取 | keywords: 处理到期监控, 监控到期结束, process-due-monitor, monitor-expiry
+- `DouyinDataCrawlService.processScheduled(monitor)` — 满 14 天结束、作品在回收站时跳过、彻底清除即停止、缺目标或 Key 记原因，否则抓取 | keywords: 处理到期监控, 监控到期结束, process-due-monitor, monitor-expiry
 - `DouyinDataCrawlService.runCrawl(monitor,awemeId,trigger)` — 抓取并写快照、刷新封面与最后抓取时间，失败记中文原因 | keywords: 执行抓取, 写入快照, run-crawl, write-snapshot
 - `DouyinDataCrawlService.claim(filter,extraSet?)` — 原子领取未上锁的监控行并写锁令牌 | keywords: 原子领取监控, 抓取锁, atomic-monitor-claim, crawl-lock
 - `DouyinDataCrawlService.release(monitor,set)` — 按锁令牌释放锁并写入结果字段 | keywords: 释放抓取锁, 写入结果, release-crawl-lock, write-result
@@ -118,7 +118,7 @@
 
 发布库列表、作品换库与删除直接复用 `/api/douyin-publish`，本模块不重复实现。列表接口返回 `{ items, total, unpublishedCount, collector }`：`items[]` 为 `{ work, monitor, metrics, crawlTarget }`，`monitor` 为 null 表示从未开启过；`metrics` 为 `start`~`end`（ISO 时间，缺省为全部）内最近一次快照，互动数是累计值，所以区间内最近一次即区间末的数据；`collector.available=false` 时带中文 `reason`。一个库最多读 500 个已发布作品。
 
-**抓取**：`DouyinDataCrawlService` 在 leader 进程（`isLeaderProcess()`）每分钟轮询一次，按 `nextCrawlAt` 原子领取到期的监控行（`lockToken` + 2 分钟 `lockUntil`，崩溃后锁过期可接管），每轮最多 20 条、相邻调用间隔 300ms。成功写 `douyin_data_snapshots`、刷新 `lastCrawledAt` 与 TikHub 返回的封面（手动链接作品没有视频快照，界面用它展示），下一次为间隔之后；失败记中文 `lastError`，30 分钟后重试。满 14 天改为 `finished`；作品被删除或不再是已发布改为 `stopped`；缺抓取目标或 TikHub Key 时记原因等下一个间隔，不调用上游。立即抓取只允许监控中的作品，写 `trigger=manual` 快照、不改定时计划，一分钟内重复返回 429，同一作品已在抓返回 409。
+**抓取**：`DouyinDataCrawlService` 在 leader 进程（`isLeaderProcess()`）每分钟轮询一次，按 `nextCrawlAt` 原子领取到期的监控行（`lockToken` + 2 分钟 `lockUntil`，崩溃后锁过期可接管），每轮最多 20 条、相邻调用间隔 300ms。成功写 `douyin_data_snapshots`、刷新 `lastCrawledAt` 与 TikHub 返回的封面（手动链接作品没有视频快照，界面用它展示），下一次为间隔之后；失败记中文 `lastError`，30 分钟后重试。满 14 天改为 `finished`；作品在回收站时跳过本轮、等下一个间隔再看，恢复后自动继续；作品被彻底清除或不再是已发布改为 `stopped`；缺抓取目标或 TikHub Key 时记原因等下一个间隔，不调用上游。立即抓取只允许监控中的作品，写 `trigger=manual` 快照、不改定时计划，一分钟内重复返回 429，同一作品已在抓返回 409。
 
 **作品 ID**：抖音小程序回写的原始 videoId 可能是加密ID，不能直接交给 TikHub。发布页补齐的数字作品链接保存为发布作品 douyinUrl，列表、开启监控、立即抓取、定时抓取均通过 resolveCrawlTarget 读取：监控中手动绑定的 awemeId 优先，其次发布作品的 douyinUrl，最后纯数字 douyinVideoId。原生ID不被数字ID覆盖。链接支持长链、分享口令和抖音短链，仅跟随抖音域名，跳转到外域时拒绝解析；无目标时仍阻止抓取。发布状态 identity-pending 的实际已发出作品不再进入领取队列，但补齐ID之前不能启动监控。
 

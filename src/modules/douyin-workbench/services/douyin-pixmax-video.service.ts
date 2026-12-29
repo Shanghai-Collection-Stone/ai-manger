@@ -33,6 +33,7 @@ import {
   requiresPixmaxCompliance,
   type PixmaxVideoMode,
 } from '../../pixmax/services/pixmax-video-params.js';
+import type { VideoOrigin } from '../../video-library/entities/video.entity.js';
 import { OssStorageService } from '../../video-library/services/oss-storage.service.js';
 import { VideoLibraryService } from '../../video-library/services/video-library.service.js';
 import type { WorkflowNodeRuntime } from '../../workflow-model/entities/workflow-model.entity.js';
@@ -766,6 +767,7 @@ export class DouyinPixmaxVideoService implements OnModuleInit, OnModuleDestroy {
         name,
         scope,
         tags: [row.mode === 'shot' ? '抖音分镜视频' : '抖音整片视频', 'AI生成'],
+        origin: row.mode === 'shot' ? 'ai-clip' : 'final',
       });
       if (topic) {
         if (row.mode === 'shot' && row.shotId && shotIndex >= 0) {
@@ -818,7 +820,7 @@ export class DouyinPixmaxVideoService implements OnModuleInit, OnModuleDestroy {
   private async saveVideo(
     runtime: PixmaxRuntime,
     asset: PixmaxAsset,
-    input: { name: string; scope: DouyinScope; tags: string[] },
+    input: { name: string; scope: DouyinScope; tags: string[]; origin: VideoOrigin },
   ): Promise<{ id: number; url: string }> {
     const url = this.pixmax.resolveAssetUrl(runtime, asset);
     if (!url) throw new Error('PIXMAX_RESULT_URL_MISSING');
@@ -837,6 +839,7 @@ export class DouyinPixmaxVideoService implements OnModuleInit, OnModuleDestroy {
       width: asset.width ?? meta.width ?? null,
       height: asset.height ?? meta.height ?? null,
       tags: input.tags,
+      origin: input.origin,
     };
     if (!this.oss.isConfigured()) {
       this.logger.warn('[saveVideo] OSS 未配置，视频库直接登记 PixMax 地址');

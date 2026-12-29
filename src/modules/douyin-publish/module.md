@@ -14,6 +14,8 @@
 - `services/douyin-miniapp-schema.service.ts` — 抖音小程序 client_token 缓存与「生成 SchemaV2」调用，产出抖音扫一扫可直接打开发布页的 `sslocal://miniapp?ticket=…`。
 - `services/douyin-publish-work.service.ts` — 视频快照入库、作品列表、选题位置、换库、FIFO 租约与发布结果回写。
 - `services/douyin-publish-work.service.spec.ts` — 原生ID必需、加密ID保留、链接补全、待补状态防重发与抓取衔接回归测试。
+- `services/douyin-publish-trash.service.ts` — 抖音作品回收站：移入、列表、恢复与彻底清除。
+- `services/douyin-publish-trash.service.spec.ts` — 回收站移入、恢复、清除、租户用户隔离、接口权限与列表排除回归测试。
 - CONFIGURATION.md — 服务端配置、平台权限、桌面接口配套与部署步骤。
 - `controller/douyin-publish.controller.ts` — `/api/douyin-publish` 管理端接口。
 - `controller/douyin-publish-task.controller.ts` — `/api/publish-tasks` 抖音小程序扫码 token 接口。
@@ -35,6 +37,8 @@
 - `UpdateDouyinPublishLibraryDto()` — 校验发布库改名参数 | keywords: 发布库改名参数, update-publish-library-dto
 - `CreateDouyinPublishWorkDto()` — 校验作品入库参数 | keywords: 作品入库参数, create-publish-work-dto
 - `UpdateDouyinPublishWorkDto()` — 校验作品可编辑字段与换库目标 | keywords: 作品更新参数, 换库参数, update-publish-work-dto, move-library-dto
+- `DouyinPublishTrashIdsDto()` — 校验回收站作品编号 | keywords: 回收站作品参数, trash-work-ids-dto
+- `PurgeDouyinPublishTrashDto()` — 校验彻底清除参数，清空须显式传 `all: true` | keywords: 彻底清除参数, 清空回收站, purge-works-dto, empty-work-trash
 - `DouyinPublishResultDto()` — 校验小程序发布结果回写参数 | keywords: 发布结果参数, publish-result-dto
 - `DouyinPublishModule()` — 装配抖音视频发布库管理端与扫码发布能力 | keywords: 抖音发布模块, 扫码发布, douyin-publish-module, qr-publishing
 - `DouyinPublishLibraryService()` — 管理发布库、二维码 token 与统计 | keywords: 发布库服务, 二维码令牌, publish-library-service, qr-token
@@ -71,7 +75,12 @@
 - `list(libraryId,params,scope)` — 分页列出作品并返回库统计 | keywords: 作品列表, 发布状态筛选, list-publish-works, publish-status-filter
 - `locations(topicIds,scope)` — 查询选题入库位置 | keywords: 选题入库位置, topic-work-locations
 - `update(id,input,scope)` — 更新作品或换库并保护有效租约 | keywords: 更新发布作品, 租约修改保护, update-publish-work, leased-mutation-guard
-- `remove(id,scope)` — 删除作品并保护有效租约 | keywords: 删除发布作品, 租约删除保护, delete-publish-work, leased-delete-guard
+- `remove(id,scope)` — 将作品移入回收站并保护有效租约 | keywords: 删除发布作品, 租约删除保护, delete-publish-work, leased-delete-guard
+- `isTrashed(id,scope)` — 作品是否在回收站，数据监控据此暂停 | keywords: 作品在回收站, 监控暂停, is-work-trashed, monitor-pause
+- `DouyinPublishTrashService.list(scope,page)` — 分页列出回收站作品、总数与原发布库名称 | keywords: 回收站作品列表, 原发布库, list-trashed-works, original-library
+- `DouyinPublishTrashService.move(scope,ids)` — 批量移入回收站，跳过不存在或正被领取的 | keywords: 批量移入回收站, 租约删除保护, batch-move-to-trash, leased-delete-guard
+- `DouyinPublishTrashService.restore(scope,ids)` — 恢复到原发布库，原库已删除的放入「回收站恢复」库 | keywords: 恢复作品, 恢复落点, restore-work, restore-fallback-library
+- `DouyinPublishTrashService.purge(scope,ids?)` — 彻底清除指定作品或清空，不删视频库文件 | keywords: 彻底清除作品, 清空回收站, purge-work, empty-work-trash
 - `leaseNext(libraryId)` — 原子 FIFO 领取下一条作品 | keywords: FIFO领取, 原子租约, fifo-lease-next, atomic-lease
 - `getForLibrary(id,libraryId)` — 按扫码库读取指定作品 | keywords: 小程序读取作品, miniapp-get-work
 - `updatePublishResult(id,libraryId,input)` — 回写发布结果并释放租约 | keywords: 发布结果回写, 释放租约, update-publish-result, release-lease
@@ -110,7 +119,8 @@
 - `createWork(id,body,req)` — 创建视频快照作品 | keywords: 作品入库接口, create-publish-work-endpoint
 - `getLocations(topicIds,req)` — 查询选题位置 | keywords: 选题位置接口, topic-locations-endpoint
 - `updateWork(id,body,req)` — 更新作品或换库 | keywords: 更新发布作品接口, 换库接口, update-publish-work-endpoint, move-library-endpoint
-- `deleteWork(id,req)` — 删除无有效租约作品 | keywords: 删除发布作品接口, delete-publish-work-endpoint
+- `deleteWork(id,req)` — 将无有效租约的作品移入回收站 | keywords: 删除发布作品接口, delete-publish-work-endpoint
+- `listTrash` / `moveToTrash` / `restoreTrash` / `purgeTrash` — `GET /trash`、`POST /trash/move`、`/trash/restore`、`/trash/purge`，权限依次为 `DouyinWorkbench` 的 read / delete / update / delete | keywords: 作品回收站接口, work-trash-endpoints
 - `requireUser(req)` — 读取后台鉴权用户 | keywords: 读取发布用户, read-publish-user
 - `scopeOf(user)` — 构造租户用户作用域 | keywords: 构造发布作用域, build-publish-scope
 - `positiveInteger(value,fallback,min,max)` — 解析分页正整数 | keywords: 分页参数解析, parse-pagination-integer
@@ -196,6 +206,8 @@
 |---|---|
 | 抖音发布模块 | douyin-publish-module |
 | 发布库 | publish-library |
+| 作品回收站 | douyin-publish-trash |
+| 恢复落点 | restore-fallback-library |
 | 发布作品 | publish-work |
 | 视频快照 | video-snapshot |
 | 发布队列 | publish-queue |
@@ -321,3 +333,5 @@
 当前 AppID 因 Webhooks 列表缺少任务事件进行过接口排查：创建任务返回 28001018（应用未获得该能力），未创建诊断任务。平台授权及订阅需先完成，后端任务开关维持关闭；错误信息与可提交平台的 log_id 见 CONFIGURATION.md。
 
 **行为埋点**：经 [behavior](../behavior/module.md) 记录：`create` 成片存入发布库记 `douyin.work.save`，`updatePublishResult` 第一次变成已发布（含等待补全作品 ID）记 `douyin.work.publish`（归属作品所有人，渠道 system）。
+
+**回收站**：作品移入回收站后仍留在原集合并带 `trashedAt`，发布库列表、统计、领取队列、删除空库检查、抓取数据列表与 Amber 都排除，没有该字段的旧数据照常显示。所有操作按登录态的租户与用户双重过滤，请求体夹带其他字段返回 400。已领取的作品仍能回写发布结果。同一选题重新入库新成片时，回收站里的旧作品解除与选题的关联。恢复时原库已删除的放入「回收站恢复」库；数据监控在回收站期间跳过抓取，恢复后继续，彻底清除后停止。彻底清除只删发布记录，视频库的视频与封面保留。移入记 `douyin.work.delete`，恢复记 `douyin.work.restore`。

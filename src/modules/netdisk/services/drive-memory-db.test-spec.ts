@@ -3,7 +3,7 @@
 import { ObjectId } from 'mongodb';
 
 /**
- * @description 网盘与行为埋点单测用的内存 Mongo：只实现用到的查询与更新子集(null 匹配缺失字段、数组包含、点号路径、$in/$all/$ne/$exists/比较/$regex/$or、
+ * @description 网盘与行为埋点单测用的内存 Mongo：只实现用到的查询与更新子集(null 匹配缺失字段、数组包含、点号路径、$in/$all/$ne/$exists/$type/比较/$regex/$or、
  *   $set/$inc/$setOnInsert/$unset/upsert(含 findOneAndUpdate)、findOneAndUpdate 排序、$concat/$substrCP 管道更新、$match/$unwind/$group($sum/$addToSet) 聚合、唯一索引含部分索引)。
  *   文件名以 `-spec.ts` 结尾：不进构建产物，也不会被 jest 当成测试文件执行。
  * @keyword-cn 内存Mongo, 网盘单测
@@ -70,6 +70,9 @@ function matchValue(value: unknown, cond: unknown): boolean {
           return !matchValue(value, arg);
         case '$exists':
           return arg ? value !== undefined : value === undefined;
+        case '$type':
+          // 只用到 'string' / 'number'，与 typeof 同名
+          return typeof value === arg;
         case '$lt':
           return value !== undefined && compare(value, arg) < 0;
         case '$lte':
@@ -274,6 +277,8 @@ export class MemoryCollection {
         rows = rows.slice(0, n);
         return cursor;
       },
+      // 投影只影响取回哪些字段，内存里直接给整行
+      project: () => cursor,
       toArray: async () => rows,
     };
     return cursor;

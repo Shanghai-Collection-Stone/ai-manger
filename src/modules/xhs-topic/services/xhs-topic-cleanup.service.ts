@@ -260,7 +260,7 @@ export class XhsTopicCleanupService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * @description 删除租户内各成员超过闲置期限或超出数量上限的母题并级联子题；星标母题与名下有已入库子题的母题计数但不删。
+   * @description 删除租户内各成员超过闲置期限或超出数量上限的母题并级联子题；星标母题与名下有已入库子题（含文章在回收站的）的母题计数但不删。
    * @keyword-cn 清理闲置母题, 已入库保护, 级联删除
    * @keyword-en cleanup-idle-mothers, stored-article-protection, cascade-delete
    */
@@ -279,6 +279,7 @@ export class XhsTopicCleanupService implements OnModuleInit, OnModuleDestroy {
       const scope = { tenantId, userId };
       const groups = await this.repository.listWorkspace(scope, {
         includeStoredArticles: true,
+        includeTrashedArticles: true,
         withArticles: false,
       });
       const storedIds = await this.repository.listStoredArticleTopicIds(

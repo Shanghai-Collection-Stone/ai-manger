@@ -13,6 +13,8 @@ Article-Library
 - `entities/article.entity.ts` — 文章实体、内容载荷、入库输入、更新输入和租约领取结果定义。
 - `services/article-library.service.ts` — 文章库容器 CRUD、二维码内容、统计、缩略图和库 ID counter 校准服务。
 - `services/article.service.ts` — 文章入库、列表、更新、发布状态、FIFO 租约领取和文章 ID counter 校准服务。
+- `services/article-trash.service.ts` — 文章回收站：移入、列表、恢复与彻底清除。
+- `services/article-trash.service.spec.ts` — 回收站移入、恢复、清除、租户隔离与各处列表排除回归测试。
 - `controller/article-library.controller.ts` — 管理端文章库与文章 REST 接口。
 - `controller/article-library-task.controller.ts` — task-token 与扫码 token 专项文章库接口。
 - `scripts/simulate-publish.mjs` — 创建模拟选题文章、调用真实扫码发布回调并等待单次抓取 Todo 的本地联调脚本。
@@ -45,7 +47,7 @@ Article-Library
 - `getByQrToken(id,token)` — 通过文章库 ID 与二维码 token 获取文章库 | keywords: article-library-qr, get-by-token
 - `list(params)` — 列出当前租户可见文章库 | keywords: article-library, list-libraries
 - `update(input)` — 更新文章库基础信息和推送配置 | keywords: article-library, update-library
-- `delete(id,tenantId?)` — 删除文章库并级联删除所属文章与专属工作区（释放节点槽位） | keywords: article-library, delete-library, cascade-purge-workspace
+- `delete(id,tenantId?)` — 删除文章库，库内文章移入回收站，并清理专属工作区（释放节点槽位） | keywords: article-library, delete-library, cascade-purge-workspace
 - `getStats(libraryId)` — 聚合文章库内发布状态和租约占用统计 | keywords: article-library, stats
 - `getThumbnailImages(libraryId,limit?)` — 读取文章库缩略图所需的最近文章首图 | keywords: article-library, thumbnail
 - `ArticleService()` — 文章服务 | keywords: article, service
@@ -64,7 +66,13 @@ Article-Library
 - `listPublishedTenantIds()` — 列出存在已发布文章的租户，供按租户设置的自动清理遍历 | keywords: 已发布文章租户, 自动清理, list-published-tenants, auto-cleanup
 - `listPublishedForCleanup(tenantId?)` — 按发布时间升序列出租户已发布文章的轻量字段；无租户只匹配无租户文章 | keywords: 已发布文章清理候选, 发布时间排序, published-cleanup-candidates, published-at-order
 - `countByTenant(tenantId?)` — 统计租户全部文章（含未发布），作为文章库数量上限口径 | keywords: 租户文章总数, 数量上限, count-tenant-articles, max-count
-- `delete(id,tenantId?)` — 删除单篇文章 | keywords: article, delete
+- `delete(id,tenantId?)` — 直接删除单篇在库文章（回到草稿、自动清理用），回收站里的不受影响 | keywords: article, delete
+- `ArticleTrashService.list(tenantId,page)` — 分页列出回收站文章、总数与原文章库名称 | keywords: 回收站文章列表, 原文章库, list-trashed-articles, original-library
+- `ArticleTrashService.move(tenantId,ids,options?)` — 移入回收站，默认跳过正被领取的，已发布的停止采集 | keywords: 文章移入回收站, 领取中保护, move-article-to-trash, leased-article-guard
+- `ArticleTrashService.moveLibrary(tenantId,libraryId)` — 删除文章库前把库内文章全部移入回收站 | keywords: 删除文章库, 库内文章移入回收站, trash-library-articles, delete-library
+- `ArticleTrashService.restore(user,ids)` — 恢复到原文章库，原库已删除的放入「回收站恢复」库 | keywords: 恢复文章, 恢复落点, restore-article, restore-fallback-library
+- `ArticleTrashService.purge(tenantId,ids?)` — 彻底清除指定文章或清空回收站，不删图库图片 | keywords: 彻底清除文章, 清空回收站, purge-article, empty-article-trash
+- `isTopicDraftArticle(article)` — 文章是否来自选题草稿，手动笔记链接不算 | keywords: 选题草稿文章, topic-draft-article
 - `leaseNext(params)` — 以 CAS 方式领取下一篇未发布文章并写入租约 | keywords: article, lease-next
 - `releaseLease(id,tenantId?,leaseToken?)` — 主动释放文章租约 | keywords: article, release-lease
 - `ArticleLibraryController()` — 管理端文章库控制器 | keywords: article-library, admin-controller
@@ -75,12 +83,16 @@ Article-Library
 - `getLibrary(libraryId,req)` — 管理端获取文章库详情 | keywords: article-library, get-endpoint
 - `getPushQr(libraryId,req)` — 管理端获取文章库二维码内容 | keywords: article-library-qr, push-qr-endpoint
 - `updateLibrary(libraryId,body,req)` — 管理端更新文章库 | keywords: article-library, update-endpoint
-- `deleteLibrary(libraryId,req)` — 管理端删除文章库 | keywords: article-library, delete-endpoint
+- `deleteLibrary(libraryId,req)` — 管理端删除文章库，库内文章移入回收站并返回数量 | keywords: article-library, delete-endpoint
+- `listTrash(limit,offset,req)` — `GET /trash` 回收站文章列表 | keywords: 文章回收站接口, 分页, list-article-trash-endpoint
+- `moveToTrash(body,req)` — `POST /trash/move` 批量移入回收站 | keywords: 文章移入回收站接口, 批量操作, move-article-to-trash-endpoint, batch-trash
+- `restoreTrash(body,req)` — `POST /trash/restore` 批量恢复 | keywords: 恢复文章接口, 恢复落点, restore-article-endpoint, restore-fallback-library
+- `purgeTrash(body,req)` — `POST /trash/purge` 彻底清除或清空 | keywords: 彻底清除文章接口, 清空回收站, purge-article-endpoint, empty-article-trash
 - `createArticle(libraryId,body,req)` — 管理端向文章库写入文章 | keywords: article, create-endpoint
 - `listArticles(libraryId,status,limit,offset,req)` — 管理端列出文章库内文章 | keywords: article, list-endpoint
 - `updateArticleStatus(libraryId,articleId,body,req)` — 管理端更新文章发布状态 | keywords: article, status-endpoint
 - `moveArticleToLibrary(libraryId,articleId,body,req)` — 管理端把文章移动到当前用户的另一个文章库 | keywords: 移动文章, 跨库转移, move-article-to-library, cross-library-transfer
-- `deleteArticle(libraryId,articleId,req)` — 管理端删除文章 | keywords: article, delete-endpoint
+- `deleteArticle(libraryId,articleId,req)` — 管理端移出文章：选题文章直接移除并回到草稿，其他移入回收站 | keywords: article, delete-endpoint
 - `leaseNext(libraryId,req)` — 管理端测试领取下一篇文章 | keywords: article, lease-endpoint
 - `ArticleLibraryTaskController()` — task-token 与扫码 token 控制器 | keywords: article-library, task-controller
 - `resolveTodoForLibrary(todoId,taskToken,libraryId)` — 校验 task token 并确认 todo 绑定目标文章库 | keywords: task-api, todo-binding
@@ -122,6 +134,8 @@ Article-Library
 | 中文             | English                  |
 | ---------------- | ------------------------ |
 | 文章库           | article-library          |
+| 文章回收站       | article-trash            |
+| 恢复落点         | restore-fallback-library |
 | 文章             | article                  |
 | 计数器校准       | article-library-counter  |
 | 文章入库计数器   | article-id-counter       |
@@ -185,3 +199,5 @@ Article-Library
 **按租户设置的自动清理**：[xhs-topic](../xhs-topic/module.md) 的每日清理在租户开启「文章库文章」清理后，经 `listPublishedTenantIds` / `listPublishedForCleanup` / `countByTenant` 读取候选，只删除超过保留期或超出租户数量上限的已发布文章（数量按租户全部文章合计，未发布与租约中的不删），删除走 `delete` 以同步停止抓取调度。这三个方法在无租户时只匹配无租户文章，不像管理端接口那样放开到全部租户。
 
 **行为埋点**：经 [behavior](../behavior/module.md) 记录（文章的 `userId` 是用户名，埋点时按用户名换算成用户 ID）：`create` 记 `xhs.article.save`（终稿快照），`updatePublishStatus` 状态变化时记 `xhs.article.publish`，`delete` 删除后记 `xhs.article.delete`（硬删除前的标题与发布状态）。
+
+**回收站**：文章移入回收站后仍留在 `articles` 集合，带 `trashedAt`，列表、统计、缩略图、领取发布、自动清理、抓取目标、选题看板与 Amber 都用 `ACTIVE_MEDIA` 排除，没有该字段的旧数据照常显示。入参：`trash/move` 与 `trash/restore` 收 `{ids}`，`trash/purge` 收 `{ids}` 或显式 `{all:true}`；租户只取登录态，没有租户的账号只能操作无租户文章。小程序已领取、随后被移入回收站的文章，持有原租约时仍能回写发布结果，不会丢发布记录。恢复时原库已删除的放入「回收站恢复」库；已发布文章续上原采集计划，区间已过的不重新开始，手动关闭过监控的保持关闭。彻底清除只删文章记录，图库图片保留；某选题在库和回收站里都没有其他文章时，该选题回到未生成（标题保留）。回收站里的文章仍占用来源选题，避免选题被当成草稿重新展示或自动清理。

@@ -4,11 +4,13 @@ import { AdminModule } from '../admin/admin.module.js';
 import { AiAgentModule } from '../ai-agent/ai-agent.module.js';
 import { VideoLibraryModule } from '../video-library/video-library.module.js';
 import { GalleryController } from './controller/gallery.controller.js';
+import { GalleryTagAdminController } from './controller/gallery-tag-admin.controller.js';
 import { GalleryService } from './services/gallery.service.js';
 import { GalleryAiImageService } from './services/gallery-ai-image.service.js';
 import { GalleryGroupService } from './services/gallery-group.service.js';
 import { GalleryTagLibraryService } from './services/gallery-tag-library.service.js';
-import { GalleryTagLinkService } from './services/gallery-tag-link.service.js';
+import { GalleryTagAdminService } from './services/gallery-tag-admin.service.js';
+import { MediaCatalogModule } from '../media-catalog/media-catalog.module.js';
 import { MaterialStyleService } from './material-styles/services/material-style.service.js';
 
 /**
@@ -17,14 +19,14 @@ import { MaterialStyleService } from './material-styles/services/material-style.
  * @keyword-en gallery-module, gallery-storage
  */
 @Module({
-  imports: [DataSourceModule, AdminModule, AiAgentModule, VideoLibraryModule],
-  controllers: [GalleryController],
+  imports: [DataSourceModule, AdminModule, AiAgentModule, VideoLibraryModule, MediaCatalogModule],
+  controllers: [GalleryController, GalleryTagAdminController],
   providers: [
     GalleryService,
     GalleryAiImageService,
     GalleryGroupService,
     GalleryTagLibraryService,
-    GalleryTagLinkService,
+    GalleryTagAdminService,
     MaterialStyleService,
   ],
   exports: [

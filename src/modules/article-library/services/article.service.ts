@@ -11,6 +11,7 @@ import type {
 import type { ArticlePublishStatus } from '../entities/article-library.entity.js';
 import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
 import { clipBehaviorText } from '../../behavior/behavior.constants.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @title 文章服务 Article Service
@@ -37,7 +38,7 @@ export class ArticleService {
   }
 
   /**
-   * @description 建立 FIFO 领取、状态过滤、租约扫描及来源选题查询索引。
+   * @description 建立 FIFO 领取、状态过滤、租约扫描、来源选题及回收站查询索引。
    * @keyword-cn 文章入库, 计数器校准
    * @keyword-en article-id-counter
    */
@@ -66,6 +67,7 @@ export class ArticleService {
       publishStatus: 1,
       publishedAt: 1,
     });
+    await this.articles.createIndex({ tenantId: 1, trashedAt: 1, id: -1 });
     await this.ensureCounterAtLeast(await this.getMaxArticleId());
   }
 
@@ -192,17 +194,18 @@ export class ArticleService {
   }
 
   /**
-   * @description 获取文章
+   * @description 获取文章，回收站里的文章视为不存在
+   * @keyword-cn 读取文章, 回收站过滤
    * @keyword-en article get
    */
   async get(id: number, tenantId?: string): Promise<ArticleEntity | null> {
-    const filter: Record<string, unknown> = { id };
+    const filter: Record<string, unknown> = { id, ...ACTIVE_MEDIA };
     if (tenantId) filter.tenantId = tenantId;
     return this.articles.findOne(filter);
   }
 
   /**
-   * @description 列出某库下文章（可选按状态过滤，按创建时间升序）
+   * @description 列出某库下文章（可选按状态过滤，按创建时间升序，不含回收站）
    * @keyword-en article list by library with status filter
    */
   async list(params: {
@@ -212,7 +215,10 @@ export class ArticleService {
     limit?: number;
     offset?: number;
   }): Promise<{ items: ArticleEntity[]; total: number }> {
-    const filter: Record<string, unknown> = { libraryId: params.libraryId };
+    const filter: Record<string, unknown> = {
+      libraryId: params.libraryId,
+      ...ACTIVE_MEDIA,
+    };
     if (params.tenantId) filter.tenantId = params.tenantId;
     if (params.status && params.status !== 'all') {
       filter.publishStatus = params.status;
@@ -234,7 +240,7 @@ export class ArticleService {
   /**
    * @description 更新文章字段。`meta` 按键合并而不是整体覆盖，与 `updatePublishStatus` 保持一致：
    *   发布回调只回传自己那几个键（NoteId 等），整体覆盖会抹掉入库时写的 `xhsTopicId`，
-   *   导致选题关联丢失、数据看板无法开启监控。
+   *   导致选题关联丢失、数据看板无法开启监控。回收站里的文章不可修改。
    * @keyword-en article update fields merge meta
    */
   async update(input: ArticleUpdateInput): Promise<ArticleEntity | null> {
@@ -251,7 +257,7 @@ export class ArticleService {
         set.publishedAt = new Date();
       }
     }
-    const filter: Record<string, unknown> = { id: input.id };
+    const filter: Record<string, unknown> = { id: input.id, ...ACTIVE_MEDIA };
     if (input.tenantId) filter.tenantId = input.tenantId;
     /* meta 合并与状态变更通知都要旧值，这里一次读取复用。 */
     const current =
@@ -282,7 +288,8 @@ export class ArticleService {
   }
 
   /**
-   * @description 更新文章状态（published 时记录 publishedAt；同时释放租约）
+   * @description 更新文章状态（published 时记录 publishedAt；同时释放租约）。回收站里的文章只接受带匹配 leaseToken 的发布回调：
+   *   笔记已经真的发出去，要把事实记下来，但在恢复之前不启动采集。
    * @keyword-en article update publish status release lease
    */
   async updatePublishStatus(
@@ -301,6 +308,7 @@ export class ArticleService {
       filter.libraryId = opts.libraryId;
     }
     if (opts.leaseToken) filter.lastLeaseToken = opts.leaseToken;
+    else Object.assign(filter, ACTIVE_MEDIA);
     const current = await this.articles.findOne(filter);
     if (!current) return null;
     const set: Record<string, unknown> = {
@@ -319,7 +327,7 @@ export class ArticleService {
     );
     const updated = res.value ?? null;
     if (updated && current.publishStatus !== status) {
-      await this.notifyCrawlSchedule(updated, status);
+      if (!updated.trashedAt) await this.notifyCrawlSchedule(updated, status);
       void this.behavior?.record({
         actor: { tenantId: updated.tenantId, username: updated.userId },
         type: 'xhs.article.publish',
@@ -346,7 +354,7 @@ export class ArticleService {
    * @param status 目标发布状态。
    * @returns {Promise<void>}
    */
-  private async notifyCrawlSchedule(
+  async notifyCrawlSchedule(
     article: ArticleEntity,
     status: ArticlePublishStatus,
   ): Promise<void> {
@@ -390,6 +398,7 @@ export class ArticleService {
     const filter: Record<string, unknown> = {
       id: params.id,
       libraryId: params.fromLibraryId,
+      ...ACTIVE_MEDIA,
       $or: [
         { lockExpireAt: { $exists: false } },
         { lockExpireAt: null },
@@ -413,6 +422,7 @@ export class ArticleService {
   async listPublishedTenantIds(): Promise<Array<string | undefined>> {
     const values = await this.articles.distinct('tenantId', {
       publishStatus: 'published',
+      ...ACTIVE_MEDIA,
     });
     return [
       ...new Set(
@@ -423,7 +433,7 @@ export class ArticleService {
 
   /**
    * @description 按发布时间升序列出租户全部已发布文章的轻量字段，供自动清理按天数与数量上限挑选。
-   *   无租户只匹配无租户文章，不会像管理端接口那样放开到全部租户。
+   *   无租户只匹配无租户文章，不会像管理端接口那样放开到全部租户。回收站里的文章由用户自己清理，不参与自动清理。
    * @keyword-cn 已发布文章清理候选, 发布时间排序
    * @keyword-en published-cleanup-candidates, published-at-order
    */
@@ -440,6 +450,7 @@ export class ArticleService {
     const filter: Record<string, unknown> = {
       tenantId: String(tenantId ?? '').trim() || null,
       publishStatus: 'published',
+      ...ACTIVE_MEDIA,
     };
     return await this.articles
       .find(filter, {
@@ -458,23 +469,25 @@ export class ArticleService {
   }
 
   /**
-   * @description 统计租户文章库内全部文章（含未发布），作为文章库数量上限的口径。
+   * @description 统计租户文章库内全部文章（含未发布、不含回收站），作为文章库数量上限的口径。
    * @keyword-cn 租户文章总数, 数量上限
    * @keyword-en count-tenant-articles, max-count
    */
   async countByTenant(tenantId?: string): Promise<number> {
     const filter: Record<string, unknown> = {
       tenantId: String(tenantId ?? '').trim() || null,
+      ...ACTIVE_MEDIA,
     };
     return await this.articles.countDocuments(filter);
   }
 
   /**
-   * @description 删除文章
+   * @description 直接移除文章，只用于选题文章退回草稿与自动清理；用户删除走 ArticleTrashService 移入回收站
+   * @keyword-cn 移除文章, 退回草稿
    * @keyword-en article delete
    */
   async delete(id: number, tenantId?: string): Promise<boolean> {
-    const filter: Record<string, unknown> = { id };
+    const filter: Record<string, unknown> = { id, ...ACTIVE_MEDIA };
     if (tenantId) filter.tenantId = tenantId;
     const current = await this.articles.findOne(filter);
     const res = await this.articles.deleteOne(filter);
@@ -483,7 +496,7 @@ export class ArticleService {
       await this.notifyCrawlSchedule(current, 'unpublished');
     }
     if (deleted && current) {
-      // 文章库是硬删除，删之前的标题与发布状态只留在事件里
+      // 这里是硬删除，删之前的标题与发布状态只留在事件里
       void this.behavior?.record({
         actor: { tenantId: current.tenantId, username: current.userId },
         type: 'xhs.article.delete',
@@ -516,6 +529,7 @@ export class ArticleService {
     const filter: Record<string, unknown> = {
       libraryId: params.libraryId,
       publishStatus: 'unpublished',
+      ...ACTIVE_MEDIA,
       $or: [
         { lockExpireAt: { $exists: false } },
         { lockExpireAt: null },
@@ -572,7 +586,9 @@ export class ArticleService {
  * @keyword-cn 文章来源选题
  * @keyword-en article-source-topic
  */
-function articleTopicId(article: ArticleEntity): number | undefined {
+export function articleTopicId(
+  article: Pick<ArticleEntity, 'meta'>,
+): number | undefined {
   const topicId = Number(article.meta?.xhsTopicId);
   return Number.isInteger(topicId) && topicId > 0 ? topicId : undefined;
 }

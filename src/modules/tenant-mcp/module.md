@@ -88,7 +88,7 @@
 - `TenantMcpToolsService.uploadImage(principal,input)` — 验证图片后将 JPEG 交给 `GalleryService.createOssImage` 上传并带标签登记到当前租户图库 | keywords: mcp-image-upload, upload-validation
 - `TenantMcpToolsService.createArticle(principal,libraryId,input)` — 把文章写入租户文章库的未发布队列 | keywords: mcp-article-create, article-intake
 - `TenantMcpToolsService.crawlTarget(principal,articleId)` — 验证已发布文章、笔记标识与选题归属 | keywords: mcp-crawl-target, tenant-isolation
-- `TenantMcpToolsService.prepareCrawlTarget(principal,articleId)` — 为已发布且无选题绑定的文章补建监控并清理并发冗余选题 | keywords: mcp-crawl-binding, published-article
+- `TenantMcpToolsService.prepareCrawlTarget(principal,articleId)` — 为已发布、不在回收站且无选题绑定的文章补建监控并清理并发冗余选题 | keywords: mcp-crawl-binding, published-article
 - `TenantMcpToolsService.recentData(principal,input)` — 查询文章近期数据或指定抓取运行结果 | keywords: mcp-recent-data, crawl-result
 - `TenantMcpToolsService.execute(principal,name,raw)` — 校验工具权限与参数后分发业务调用；图片标签修改复用 `GalleryService.updateImageMeta`，`douyin_` 开头的工具转交 `TenantMcpDouyinToolsService` | keywords: mcp-tool-execution, tool-permission
 - `TenantMcpDriveToolsService.execute(principal,name,raw)` — Amber 工具分发：身份取 `principal.driveMemberId`（生成密钥的人；旧密钥指定过网盘身份时为指定成员），入参用各自严格 schema 解析，不接受租户或用户；`amber_read` 返回图片时包成 `McpRichToolResult`；`amber_history` 带 `version` 时读那一版正文；`amber_read` 读到含 `![[data:…]]` 的笔记时附 `references`（引用卡片摘要，不带全文）；`amber_data` 返回卡片全文 `content`；`amber_ref_search` 按图文 / 视频 / 知识 / 网页搜可引用的知识并给出 embed 写法；`amber_ref_link` 抓取外网链接存成网页卡片 | keywords: AmberMCP工具, 网盘MCP工具, 网盘身份, drive-mcp-tools, drive-identity

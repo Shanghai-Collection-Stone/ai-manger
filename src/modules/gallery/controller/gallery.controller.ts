@@ -53,6 +53,7 @@ import {
 import type { Request } from 'express';
 import { AI_GENERATED_IMAGE_TAG } from '../gallery.constants.js';
 import { normalizeGalleryUploadFilename } from '../gallery-upload-filename.js';
+import { readTrashIds } from '../../media-trash/media-trash.js';
 
 type JimpLike = { read: (path: string) => Promise<unknown> };
 type JimpImageLike = {
@@ -434,6 +435,53 @@ async function createUploadThumbnails(
   return out;
 }
 
+/** @description 只接受字符串查询参数，重复参数等非字符串一律当没传。 @keyword-cn 读取查询文本 @keyword-en read-query-text */
+function readText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** @description 拆分逗号分隔的查询参数。 @keyword-cn 查询列表拆分 @keyword-en split-query-list */
+function splitQueryList(value: unknown): string[] {
+  return readText(value).split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+/** @description 只接受 64 位十六进制的内容指纹。 @keyword-cn 内容指纹校验 @keyword-en read-fingerprint */
+function readFingerprint(value: unknown): string | undefined {
+  const text = readText(value).toLowerCase();
+  return /^[0-9a-f]{64}$/.test(text) ? text : undefined;
+}
+
+/**
+ * @description 读取上传清单里每张图各自的标签、备注与指纹，按文件下标对齐；没传时返回空数组，全部沿用整批设置。
+ * @keyword-cn 逐图上传清单, 单图标签备注
+ * @keyword-en per-file-upload-manifest, per-image-metadata
+ * @throws {BadRequestException} 清单格式错误、数量与文件不一致或备注超长。
+ */
+function readUploadItems(
+  raw: unknown,
+  fileCount: number,
+): Array<{ tags?: string[]; note?: string; fingerprint?: string }> {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BadRequestException('上传清单格式错误');
+  }
+  if (!Array.isArray(parsed) || parsed.length !== fileCount) {
+    throw new BadRequestException('上传清单与图片数量不一致，请重新选择图片');
+  }
+  return parsed.map((value: Record<string, unknown> | null) => {
+    const note = typeof value?.note === 'string' ? value.note.trim() : undefined;
+    if (note && note.length > 500) throw new BadRequestException('备注不能超过500字');
+    return {
+      tags: Array.isArray(value?.tags) ? value.tags.map((tag) => readText(tag)).filter(Boolean) : undefined,
+      note,
+      fingerprint: readFingerprint(value?.fingerprint),
+    };
+  });
+}
+
 @Controller('gallery')
 @UseGuards(AdminAuthGuard, AdminPoliciesGuard)
 export class GalleryController {
@@ -605,6 +653,7 @@ export class GalleryController {
       clientPreprocess?: string;
       note?: string;
       aiFaceProtected?: string;
+      items?: string;
     },
     @Req() req?: Request,
   ): Promise<{ images: Array<GalleryPublicImage> }> {
@@ -619,6 +668,7 @@ export class GalleryController {
         `最多只能同时上传 24 个文件，当前选择了 ${files.length} 个`,
       );
     }
+    const items = readUploadItems(body?.items, files.length);
     const authScope = await this.requireUserScope(req);
     const userId = authScope.userId;
     const tenantId =
@@ -703,6 +753,7 @@ export class GalleryController {
       const key = String(f.filename || '');
       const dim = dims.get(key);
       const kind = detectedKinds[idx];
+      const item = items[idx];
       const markAsCover = kind === 'cover';
       const markAsCollage = explicitIsCollage || kind === 'collage';
       const markAsGenerated = markAsCover || markAsCollage;
@@ -740,9 +791,10 @@ export class GalleryController {
         width: dim?.width,
         height: dim?.height,
         isPortrait: dim?.isPortrait,
-        tags,
+        tags: item?.tags ?? tags,
         description,
-        note,
+        note: item?.note ?? note,
+        fingerprint: item?.fingerprint,
         aiFaceProtected: aiFaceProtected === true,
         isCollage: markAsGenerated,
         collageSourceImageIds: explicitIsCollage
@@ -942,6 +994,9 @@ export class GalleryController {
    * @param {'asc'|'desc'} [sortOrder] - 查询参数：创建时间排序方向，默认 desc。
    * @param {string} [keyword] - 查询参数：按原文件名、文件名、描述与备注不区分大小写包含匹配，最长 64 字。
    * @param {string} [view] - 图库导航范围：library（全部图片）或 uploads（用户上传）。
+   * @param {string} [tagMatch] - `tags` 的关系：all 全部满足（默认）或 any 任意满足；groupId 传 none 表示未分组。
+   * @param {string} [excludeTags] - 逗号分隔的排除标签。
+   * @param {string} [missingCategoryIds] - 逗号分隔的分类 ID，只返回没有这些分类标签的图片。
    * @returns {Promise<{ images: Array<GalleryPublicImage> }>} 图片列表。
    * @keyword-cn 图库多条件排序, 多标签筛选, 关键词搜索
    * @keyword-en gallery-multi-sort, multi-tag-filter, keyword-search
@@ -965,6 +1020,9 @@ export class GalleryController {
     @Query('offset') offset?: string,
     @Query('keyword') keyword?: string,
     @Query('view') view?: string,
+    @Query('tagMatch') tagMatch?: string,
+    @Query('excludeTags') excludeTags?: string,
+    @Query('missingCategoryIds') missingCategoryIds?: string,
   ): Promise<{ images: Array<GalleryPublicImage> }> {
     // 优先从请求token解析tenantId，其次使用query参数
     const authScope = await this.requireUserScope(req);
@@ -1022,9 +1080,42 @@ export class GalleryController {
         offset: resolvedOffset,
         keyword,
         view: view === 'library' || view === 'uploads' ? view : undefined,
+        tagMatch: tagMatch === 'any' ? 'any' : 'all',
+        excludeTags: splitQueryList(excludeTags),
+        missingCategoryIds: splitQueryList(missingCategoryIds),
       },
     );
     return { images: rows.map((row) => this.gallery.toPublicImage(row)) };
+  }
+
+  /**
+   * @description 返回当前筛选条件下的全部图片编号与总数，供跨分页全选；条件与列表接口一致。
+   * @keyword-cn 跨页全选端点, 筛选结果总数
+   * @keyword-en select-all-endpoint, filtered-total
+   */
+  @Get('selection')
+  @RequirePermission('read', 'Gallery')
+  async selection(
+    @Req() req: Request,
+    @Query() query: Record<string, string | undefined>,
+  ): Promise<{ ids: number[]; total: number }> {
+    const { userId, tenantId } = await this.requireUserScope(req);
+    const groupId = readText(query.groupId);
+    const ids = await this.gallery.selectAccessibleImageIds(userId, tenantId, {
+      groupId: groupId
+        ? Number.isFinite(Number(groupId))
+          ? Number(groupId)
+          : groupId
+        : undefined,
+      tags: splitQueryList(query.tags),
+      tagMatch: query.tagMatch === 'any' ? 'any' : 'all',
+      excludeTags: splitQueryList(query.excludeTags),
+      missingCategoryIds: splitQueryList(query.missingCategoryIds),
+      favoriteOnly: query.favoriteOnly === '1',
+      keyword: readText(query.keyword),
+      view: query.view === 'library' || query.view === 'uploads' ? query.view : undefined,
+    });
+    return { ids, total: ids.length };
   }
 
   /**
@@ -1057,6 +1148,24 @@ export class GalleryController {
   }
 
   /**
+   * @description 上传前按原文件指纹查重，返回图库里已有的图片。
+   * @keyword-cn 图片查重端点
+   * @keyword-en check-duplicate-images-endpoint
+   */
+  @Post('images/check-duplicates')
+  @RequirePermission('read', 'Gallery')
+  async checkDuplicateImages(
+    @Req() req: Request,
+    @Body() body: { fingerprints?: unknown },
+  ): Promise<{ duplicates: Array<{ fingerprint: string; id: number; name: string }> }> {
+    const { userId, tenantId } = await this.requireUserScope(req);
+    const list = Array.isArray(body?.fingerprints) ? body.fingerprints : [];
+    if (list.length > 500) throw new BadRequestException('一次最多检查500张图片');
+    const fingerprints = list.map(readFingerprint).filter((value): value is string => Boolean(value));
+    return { duplicates: await this.gallery.findDuplicateImages(userId, tenantId, fingerprints) };
+  }
+
+  /**
    * @description 批量更新当前作用域内图片的备注、收藏、人脸保护和标签。
    * @keyword-cn 批量图片元数据, 作用域鉴权
    * @keyword-en batch-image-metadata, scope-authorization
@@ -1067,7 +1176,7 @@ export class GalleryController {
   async updateImagesMetaBatch(
     @Body() body: BatchUpdateGalleryImageMetaDto,
     @Req() req: Request,
-  ): Promise<{ updated: number }> {
+  ): Promise<{ updated: number; failed: number; operationId?: string }> {
     if (
       body.ids.some((id) => {
         const value = Number(id);
@@ -1076,7 +1185,13 @@ export class GalleryController {
     ) {
       throw new BadRequestException('图片ID必须是正整数或正整数字符串');
     }
-    const authScope = await this.resolveAuthScope(req);
+    const authScope = await this.requireUserScope(req);
+    if (
+      typeof body.groupId === 'number' &&
+      !(await this.groups.findAccessibleGroup(body.groupId, authScope.userId, authScope.tenantId))
+    ) {
+      throw new BadRequestException('目标分组不存在，请刷新后重试');
+    }
     return this.gallery.updateImagesMetaBatch({
       ...body,
       userId: authScope.userId,
@@ -1158,7 +1273,7 @@ export class GalleryController {
     return this.tagLibrary.get(authScope.tenantId, [
       AI_MATERIAL_TAG,
       ...this.gallery.getSystemTags(),
-    ]);
+    ], await this.gallery.listTrashedImageIds(authScope.tenantId));
   }
 
   /**
@@ -1177,7 +1292,7 @@ export class GalleryController {
     return this.tagLibrary.replace(authScope.tenantId, body.categories, [
       AI_MATERIAL_TAG,
       ...this.gallery.getSystemTags(),
-    ]);
+    ], await this.gallery.listTrashedImageIds(authScope.tenantId));
   }
 
   /**
@@ -1266,7 +1381,9 @@ export class GalleryController {
   }
 
   /**
-   * @description 删除当前租户可见的单张图片（记录+可选本地文件）；用户与租户取 token。
+   * @description 将当前租户可见的单张图片移入回收站；用户与租户取 token。
+   * @keyword-cn 图片删除入口, 移入回收站
+   * @keyword-en delete-image-endpoint, move-to-trash
    * @param {string} id - 路径参数：图片ID（自增 id）。
    * @param {Request} req - 当前 HTTP 请求。
    * @returns {Promise<{ ok: boolean }>} 删除结果。
@@ -1288,7 +1405,7 @@ export class GalleryController {
   }
 
   /**
-   * @description 批量删除当前租户可见图片（记录+本地原图/缩略图文件）；用户与租户取 token。
+   * @description 批量将当前租户可见图片移入回收站；用户与租户取 token。
    * @param {{ ids?: Array<number | string> }} body - 批量删除输入。
    * @param {Request} req - 当前 HTTP 请求。
    * @returns {Promise<{ deleted: number; failed: number; deletedIds: number[] }>} 删除统计。
@@ -1309,6 +1426,39 @@ export class GalleryController {
       .filter((x) => Number.isFinite(x));
     if (ids.length === 0) throw new BadRequestException('ids is required');
     return await this.gallery.deleteManyImages({ userId, tenantId, ids });
+  }
+
+  /** @description 分页列出当前租户回收站图片。 @keyword-cn 图库回收站入口, 游标分页 @keyword-en list-gallery-trash, cursor-pagination */
+  @Get('trash')
+  @RequirePermission('read', 'Gallery')
+  async listTrash(@Req() req: Request, @Query('cursorId') cursorId?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
+    const { tenantId } = await this.requireUserScope(req);
+    return this.gallery.listTrashedImages(tenantId, { cursorId: cursorId ? Number(cursorId) : undefined, limit: limit ? Number(limit) : undefined, offset: offset ? Number(offset) : undefined });
+  }
+
+  /** @description 将指定图片移进回收站，独立于旧版的删除接口。 @keyword-cn 图片移入回收站, 批量操作 @keyword-en move-image-to-trash, batch-trash */
+  @Post('trash/move')
+  @RequirePermission('delete', 'Gallery')
+  async moveToTrash(@Req() req: Request, @Body() body: { ids?: unknown; operationId?: unknown }) {
+    const scope = await this.requireUserScope(req);
+    const result = await this.gallery.deleteManyImages({ ...scope, ids: readTrashIds(body?.ids), operationId: body?.operationId });
+    return { ok: result.deleted > 0, ...result };
+  }
+
+  /** @description 恢复指定回收站图片。 @keyword-cn 恢复图片入口, 回收站恢复 @keyword-en restore-image-endpoint, trash-restore */
+  @Post('trash/restore')
+  @RequirePermission('update', 'Gallery')
+  async restoreTrash(@Req() req: Request, @Body() body: { ids?: unknown }) {
+    const { tenantId } = await this.requireUserScope(req);
+    return { restoredIds: await this.gallery.restoreTrashedImages(tenantId, readTrashIds(body?.ids)) };
+  }
+
+  /** @description 永久清除回收站指定图片，或显式请求清空。 @keyword-cn 图片彻底清除入口, 清空回收站 @keyword-en purge-image-endpoint, empty-gallery-trash */
+  @Post('trash/purge')
+  @RequirePermission('delete', 'Gallery')
+  async purgeTrash(@Req() req: Request, @Body() body: { ids?: unknown; all?: boolean }) {
+    const { tenantId } = await this.requireUserScope(req);
+    return this.gallery.purgeTrashedImages(tenantId, body?.all === true ? undefined : readTrashIds(body?.ids));
   }
 
   /**

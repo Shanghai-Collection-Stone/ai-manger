@@ -232,4 +232,81 @@ describe('OssStorageService', () => {
     expect(url.searchParams.get('Signature')).toBe(expected);
     expect(url.searchParams.get('OSSAccessKeyId')).toBe('ak-test');
   });
+
+  describe('分片续传', () => {
+    const key = 'video-library/video/t1/2026/12/0b7c8a52-3b0a-4a0e-9d1c-3d5a1c1c2f10.mp4';
+    const calls: Array<{ url: URL; init: RequestInit }> = [];
+    let respond: (url: URL, init: RequestInit) => Response;
+
+    beforeEach(() => {
+      calls.length = 0;
+      jest.spyOn(globalThis, 'fetch').mockImplementation((input, init = {}) => {
+        const url = new URL(String(input));
+        calls.push({ url, init });
+        return Promise.resolve(respond(url, init));
+      });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const signed = (init: RequestInit, method: string, contentType: string, resource: string) => {
+      const headers = init.headers as Record<string, string>;
+      const signature = createHmac('sha1', 'sk-test')
+        .update(`${method}\n\n${contentType}\n${headers.Date}\n/demo-bucket/${resource}`, 'utf8')
+        .digest('base64');
+      return headers.Authorization === `OSS ak-test:${signature}`;
+    };
+    const partsXml = (sizes: number[]) =>
+      `<ListPartsResult>${sizes
+        .map((size, index) => `<Part><PartNumber>${index + 1}</PartNumber><ETag>"E${index + 1}"</ETag><Size>${size}</Size></Part>`)
+        .join('')}</ListPartsResult>`;
+
+    it('开始会话返回分片大小与数量，超大文件放大分片而不超过 1000 片', async () => {
+      respond = () => new Response('<InitiateMultipartUploadResult><UploadId>UPLOAD1234</UploadId></InitiateMultipartUploadResult>');
+      const service = new OssStorageService();
+      const session = await service.startMultipartUpload({ scene: 'video', fileName: 'a.mp4', contentType: 'video/mp4', tenantId: 't1', sizeBytes: 20 * 1024 * 1024 });
+      expect(session).toMatchObject({ uploadId: 'UPLOAD1234', partSize: 8 * 1024 * 1024, partCount: 3 });
+      expect(service.isVideoLibraryKey(session.key, 't1')).toBe(true);
+      expect(calls[0].url.search).toBe('?uploads');
+      expect(signed(calls[0].init, 'POST', 'video/mp4', `${session.key}?uploads`)).toBe(true);
+      const huge = await service.startMultipartUpload({ scene: 'video', sizeBytes: 20 * 1024 ** 3 });
+      expect(huge.partCount).toBeLessThanOrEqual(1000);
+    });
+
+    it('分片地址的签名锁定对象、会话与分片号', () => {
+      const url = new URL(new OssStorageService().signPartUploadUrl(key, 'UPLOAD1234', 7));
+      const expected = createHmac('sha1', 'sk-test')
+        .update(`PUT\n\n\n${url.searchParams.get('Expires')}\n/demo-bucket/${key}?partNumber=7&uploadId=UPLOAD1234`, 'utf8')
+        .digest('base64');
+      expect(url.searchParams.get('Signature')).toBe(expected);
+      expect(url.searchParams.get('partNumber')).toBe('7');
+    });
+
+    it('列分片时分页参数不参与签名，会话失效返回 null', async () => {
+      respond = () => new Response(partsXml([5, 3]));
+      const service = new OssStorageService();
+      expect(await service.listMultipartParts(key, 'UPLOAD1234')).toEqual([
+        { partNumber: 1, etag: 'E1', sizeBytes: 5 },
+        { partNumber: 2, etag: 'E2', sizeBytes: 3 },
+      ]);
+      expect(calls[0].url.searchParams.get('max-parts')).toBe('1000');
+      expect(signed(calls[0].init, 'GET', '', `${key}?uploadId=UPLOAD1234`)).toBe(true);
+      respond = () => new Response('<Error><Code>NoSuchUpload</Code></Error>', { status: 404 });
+      expect(await service.listMultipartParts(key, 'UPLOAD1234')).toBeNull();
+    });
+
+    it('分片齐全才合并；缺片返回 null；回执丢失后重试按对象大小认定已完成', async () => {
+      const service = new OssStorageService();
+      respond = (_url, init) => new Response(init.method === 'GET' ? partsXml([5, 3]) : '<CompleteMultipartUploadResult/>');
+      expect(await service.completeMultipartUpload(key, 'UPLOAD1234', 9)).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(await service.completeMultipartUpload(key, 'UPLOAD1234', 8)).toEqual({ key, url: service.publicUrl(key) });
+      expect(calls[2].init.body).toBe(
+        '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"E1"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>"E2"</ETag></Part></CompleteMultipartUpload>',
+      );
+      respond = (_url, init) =>
+        init.method === 'HEAD' ? new Response(null, { headers: { 'content-length': '8' } }) : new Response('', { status: 404 });
+      expect(await service.completeMultipartUpload(key, 'UPLOAD1234', 8)).toEqual({ key, url: service.publicUrl(key) });
+      expect(await service.completeMultipartUpload(key, 'UPLOAD1234', 7)).toBeNull();
+    });
+  });
 });

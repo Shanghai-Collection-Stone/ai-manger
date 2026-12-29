@@ -23,6 +23,7 @@ import {
   DouyinMiniappSchemaError,
   DouyinMiniappSchemaService,
 } from './douyin-miniapp-schema.service.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @description 管理抖音视频发布库、二维码 token 与聚合统计。
@@ -108,7 +109,7 @@ export class DouyinPublishLibraryService {
   }
 
   /**
-   * @description 一次聚合列出当前作用域全部发布库及其作品统计，避免逐库查询。
+   * @description 一次聚合列出当前作用域全部发布库及其作品统计（不含回收站），避免逐库查询。
    * @keyword-cn 发布库列表, 批量统计
    * @keyword-en list-publish-libraries, batch-library-stats
    */
@@ -135,6 +136,7 @@ export class DouyinPublishLibraryService {
               {
                 $match: {
                   $expr: { $eq: ['$libraryId', '$$currentLibraryId'] },
+                  ...ACTIVE_MEDIA,
                 },
               },
               {
@@ -241,13 +243,18 @@ export class DouyinPublishLibraryService {
   }
 
   /**
-   * @description 仅允许删除没有作品的发布库。
+   * @description 仅允许删除没有作品的发布库；作品全在回收站里的可以删，恢复时会放进「回收站恢复」库。
    * @keyword-cn 删除发布库, 非空库保护
    * @keyword-en delete-publish-library, non-empty-library-guard
    */
   async remove(id: string, scope: DouyinPublishScope): Promise<void> {
     const library = await this.require(id, scope);
-    if ((await this.works.countDocuments({ libraryId: library._id })) > 0) {
+    if (
+      (await this.works.countDocuments({
+        libraryId: library._id,
+        ...ACTIVE_MEDIA,
+      })) > 0
+    ) {
       throw new ConflictException('DOUYIN_PUBLISH_LIBRARY_NOT_EMPTY');
     }
     await this.libraries.deleteOne({
@@ -419,7 +426,7 @@ export class DouyinPublishLibraryService {
   }
 
   /**
-   * @description 聚合一个发布库的未发布、已发布、有效租约和最近发布时间。
+   * @description 聚合一个发布库的未发布、已发布、有效租约和最近发布时间，不含回收站。
    * @keyword-cn 发布库统计聚合
    * @keyword-en aggregate-library-stats
    */
@@ -432,7 +439,7 @@ export class DouyinPublishLibraryService {
         leased: number;
         lastPublishedAt: Date | null;
       }>([
-        { $match: { libraryId } },
+        { $match: { libraryId, ...ACTIVE_MEDIA } },
         {
           $group: {
             _id: null,

@@ -1,7 +1,9 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Collection, Db, ObjectId } from 'mongodb';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 import type {
+  GalleryTagAlias,
   GalleryTagCategory,
   GalleryTagLibraryEntity,
 } from '../entities/gallery-tag-library.entity.js';
@@ -17,7 +19,10 @@ import {
  */
 export type GalleryTagLibraryView = {
   categories: GalleryTagCategory[];
-  uncategorized: Array<{ tag: string; count: number }>;
+  /** count 为图片数，videoCount 为视频数（没有视频时省略） */
+  uncategorized: Array<{ tag: string; count: number; videoCount?: number }>;
+  /** 同义词映射，图库与视频库共用 */
+  aliases: GalleryTagAlias[];
 };
 
 /**
@@ -28,6 +33,7 @@ export type GalleryTagLibraryView = {
 @Injectable()
 export class GalleryTagLibraryService {
   private readonly libraries: Collection<GalleryTagLibraryEntity>;
+  private readonly videos: Collection;
 
   /**
    * @description 初始化标签库集合，未分类标签统计交给标签关联服务。
@@ -41,7 +47,28 @@ export class GalleryTagLibraryService {
     this.libraries = db.collection<GalleryTagLibraryEntity>(
       'gallery_tag_libraries',
     );
+    this.videos = db.collection('videos');
     void this.ensureIndexes();
+  }
+
+  /**
+   * @description 统计当前租户正常视频上不在排除名单里的标签，与图片标签合成同一份未归类列表。
+   * @keyword-cn 视频未归类标签, 统一字典
+   * @keyword-en uncategorized-video-tags, shared-dictionary
+   */
+  private async countVideoTags(tenantId: string | undefined, excluded: string[]): Promise<Array<{ tag: string; count: number }>> {
+    const tid = String(tenantId ?? '').trim();
+    const rows = await this.videos
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { ...(tid ? { tenantId: tid } : { tenantId: { $in: [null, ''] } }), ...ACTIVE_MEDIA, 'tags.0': { $exists: true } } },
+        { $unwind: '$tags' },
+        { $match: { tags: { $nin: excluded } } },
+        { $group: { _id: '$tags', count: { $sum: 1 } } },
+        { $sort: { count: -1, _id: 1 } },
+        { $limit: 300 },
+      ])
+      .toArray();
+    return rows.map((row) => ({ tag: row._id, count: row.count }));
   }
 
   /**
@@ -70,6 +97,7 @@ export class GalleryTagLibraryService {
   async get(
     tenantId: string | undefined,
     systemTags: string[],
+    excludeImageIds?: number[],
   ): Promise<GalleryTagLibraryView> {
     const scopeKey = this.resolveScopeKey(tenantId);
     const now = new Date();
@@ -91,12 +119,18 @@ export class GalleryTagLibraryService {
     const excluded = Array.from(
       new Set([...categorized, ...systemTags].map((tag) => String(tag).trim())),
     ).filter(Boolean);
-    const uncategorized = await this.tagLinks.countImagesPerTag({
-      scopeKey,
-      excludeTagNames: excluded,
-      limit: 300,
-    });
-    return { categories, uncategorized };
+    const [images, videos] = await Promise.all([
+      this.tagLinks.countImagesPerTag({
+        scopeKey,
+        excludeTagNames: excluded,
+        ...(excludeImageIds?.length ? { excludeImageIds } : {}),
+        limit: 300,
+      }),
+      this.countVideoTags(tenantId, excluded),
+    ]);
+    const merged = new Map<string, { tag: string; count: number; videoCount?: number }>(images.map((row) => [row.tag, row]));
+    for (const { tag, count } of videos) merged.set(tag, { tag, count: merged.get(tag)?.count ?? 0, videoCount: count });
+    return { categories, uncategorized: Array.from(merged.values()), aliases: result.value?.aliases ?? [] };
   }
 
   /**
@@ -108,6 +142,7 @@ export class GalleryTagLibraryService {
     tenantId: string | undefined,
     input: Array<{ id?: string; name: string; tags: string[] }>,
     systemTags: string[],
+    excludeImageIds?: number[],
   ): Promise<GalleryTagLibraryView> {
     if (!Array.isArray(input) || input.length > 20) {
       throw new BadRequestException('标签分类不能超过20个');
@@ -151,6 +186,6 @@ export class GalleryTagLibraryService {
       },
       { upsert: true },
     );
-    return this.get(tenantId, systemTags);
+    return this.get(tenantId, systemTags, excludeImageIds);
   }
 }

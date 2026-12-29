@@ -15,6 +15,7 @@ import type {
   ArticlePublishStatus,
 } from '../entities/article-library.entity.js';
 import type { ArticleEntity } from '../entities/article.entity.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @description SuperClaw 侧「节点不可用」的错误码集合：整套节点没配、全部离线、节点记录已删、
@@ -682,13 +683,17 @@ export class ArticleLibraryService {
   }
 
   /**
-   * @description 删除文章库（并级联删除所属文章）
+   * @description 删除文章库；库内文章移入回收站，恢复时由 ArticleTrashService 决定落点
+   * @keyword-cn 删除文章库, 库内文章移入回收站
    * @keyword-en article library delete cascade articles
    */
   async delete(id: number, tenantId?: string): Promise<boolean> {
     const existing = await this.get(id, tenantId);
     if (!existing) return false;
-    await this.articles.deleteMany({ libraryId: id });
+    await this.articles.updateMany(
+      { libraryId: id, ...ACTIVE_MEDIA },
+      { $set: { trashedAt: new Date() } },
+    );
     const res = await this.libraries.deleteOne({ id });
     if (res.deletedCount !== 1) return false;
     // 专属工作区随库销毁，否则它会一直占着 SuperClaw 节点槽位，且重启校准时被重新计入占用。
@@ -707,7 +712,7 @@ export class ArticleLibraryService {
   }
 
   /**
-   * @description 统计文章库内各状态数量与当前租约占用数量
+   * @description 统计文章库内各状态数量与当前租约占用数量，不含回收站
    * @keyword-en article library stats aggregate by status and occupied leases
    */
   async getStats(libraryId: number): Promise<ArticleLibraryStats> {
@@ -718,7 +723,7 @@ export class ArticleLibraryService {
           _id: ArticlePublishStatus;
           count: number;
         }>([
-          { $match: { libraryId } },
+          { $match: { libraryId, ...ACTIVE_MEDIA } },
           { $group: { _id: '$publishStatus', count: { $sum: 1 } } },
         ])
         .toArray(),
@@ -726,6 +731,7 @@ export class ArticleLibraryService {
         libraryId,
         publishStatus: 'unpublished',
         lockExpireAt: { $gt: now },
+        ...ACTIVE_MEDIA,
       }),
     ]);
     let publishedCount = 0;
@@ -750,7 +756,11 @@ export class ArticleLibraryService {
     const safeLimit = Math.max(1, Math.min(limit, 9));
     const docs = await this.articles
       .find(
-        { libraryId, imageUrls: { $exists: true, $ne: [] } },
+        {
+          libraryId,
+          imageUrls: { $exists: true, $ne: [] },
+          ...ACTIVE_MEDIA,
+        },
         { projection: { imageUrls: 1 } },
       )
       .sort({ createdAt: -1 })

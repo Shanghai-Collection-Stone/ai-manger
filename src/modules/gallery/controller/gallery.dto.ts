@@ -5,10 +5,13 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -56,6 +59,16 @@ export class BatchUpdateGalleryImageMetaDto extends UpdateGalleryImageMetaDto {
   @IsOptional()
   @IsIn(['replace', 'append'], { message: '备注模式只能是replace或append' })
   noteMode?: 'replace' | 'append';
+
+  /** 移入的分组；null 表示移出分组 */
+  @ValidateIf((body: { groupId?: unknown }) => body.groupId !== undefined && body.groupId !== null)
+  @IsInt({ message: '分组ID必须是整数' })
+  groupId?: number | null;
+
+  /** 同一次操作分批提交时共用的编号，合并成一条操作记录 */
+  @IsOptional()
+  @IsUUID(undefined, { message: '操作编号无效' })
+  operationId?: string;
 }
 
 /**

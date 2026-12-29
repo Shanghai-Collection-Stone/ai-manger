@@ -30,6 +30,7 @@ import {
   type DouyinPublishWorkView,
 } from '../entities/douyin-publish.entity.js';
 import { DouyinPublishLibraryService } from './douyin-publish-library.service.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @description 管理发布作品快照、列表、换库、FIFO 租约和发布结果。
@@ -51,7 +52,7 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 建立发布作品队列、选题定位和发布时间索引。
+   * @description 建立发布作品队列、选题定位、发布时间和回收站索引。
    * @keyword-cn 发布作品索引, 领取队列索引
    * @keyword-en publish-work-indexes, lease-queue-index
    */
@@ -67,10 +68,17 @@ export class DouyinPublishWorkService {
         partialFilterExpression: { topicId: { $type: 'number' } },
       },
     );
+    await this.works.createIndex({
+      tenantId: 1,
+      userId: 1,
+      trashedAt: 1,
+      _id: -1,
+    });
   }
 
   /**
-   * @description 新建作品，并从当前租户视频库复制地址、封面和时长快照。
+   * @description 新建作品，并从当前租户视频库复制地址、封面和时长快照。同一选题的旧作品若在回收站里，
+   *   让它解除选题关联再入库：一个选题只对应一条作品，旧作品之后仍能单独恢复。
    * @keyword-cn 作品入库, 视频快照
    * @keyword-en create-publish-work, video-snapshot
    */
@@ -83,6 +91,7 @@ export class DouyinPublishWorkService {
     if (input.topicId !== undefined) {
       const duplicate = await this.works.findOne({
         ...this.scopeFilter(scope),
+        ...ACTIVE_MEDIA,
         topicId: input.topicId,
       });
       if (duplicate) this.throwDuplicate(duplicate);
@@ -118,6 +127,16 @@ export class DouyinPublishWorkService {
       createdAt: now,
       updatedAt: now,
     };
+    if (input.topicId !== undefined) {
+      await this.works.updateMany(
+        {
+          ...this.scopeFilter(scope),
+          topicId: input.topicId,
+          trashedAt: { $exists: true },
+        },
+        { $set: { topicId: null } },
+      );
+    }
     try {
       await this.works.insertOne(entity);
     } catch (error) {
@@ -127,6 +146,7 @@ export class DouyinPublishWorkService {
       ) {
         const duplicate = await this.works.findOne({
           ...this.scopeFilter(scope),
+          ...ACTIVE_MEDIA,
           topicId: input.topicId,
         });
         if (duplicate) this.throwDuplicate(duplicate);
@@ -152,7 +172,7 @@ export class DouyinPublishWorkService {
 
   /**
    * @description 按抖音链接直接建一条已发布作品（数据监控「新增链接」），不带视频快照，也不会被小程序领取；
-   *   同一发布库里同一作品 ID 重复时返回 409 并带上已有作品。
+   *   同一发布库里同一作品 ID 重复时返回 409 并带上已有作品，回收站里的不算重复。
    * @keyword-cn 按链接建作品, 手动链接作品
    * @keyword-en create-work-from-link, manual-link-work
    */
@@ -165,6 +185,7 @@ export class DouyinPublishWorkService {
     const duplicate = await this.works.findOne({
       libraryId: library._id,
       douyinVideoId: input.douyinVideoId,
+      ...ACTIVE_MEDIA,
     });
     if (duplicate) this.throwDuplicate(duplicate);
     const now = new Date();
@@ -195,7 +216,7 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 按 ID 读取当前作用域内的作品实体，不存在时返回 null，供数据监控校验与定时抓取使用。
+   * @description 按 ID 读取当前作用域内的作品实体，不存在或在回收站里时返回 null，供数据监控校验与定时抓取使用。
    * @keyword-cn 读取发布作品, 数据监控校验
    * @keyword-en find-publish-work, data-monitor-check
    */
@@ -207,7 +228,27 @@ export class DouyinPublishWorkService {
     return this.works.findOne({
       _id: new ObjectId(id),
       ...this.scopeFilter(scope),
+      ...ACTIVE_MEDIA,
     });
+  }
+
+  /**
+   * @description 作品是否在回收站里，数据监控据此暂停而不是永久停止，恢复后沿用原来的监控周期。
+   * @keyword-cn 作品在回收站, 监控暂停
+   * @keyword-en is-work-trashed, monitor-pause
+   */
+  async isTrashed(id: string, scope: DouyinPublishScope): Promise<boolean> {
+    if (!ObjectId.isValid(id)) return false;
+    return Boolean(
+      await this.works.findOne(
+        {
+          _id: new ObjectId(id),
+          ...this.scopeFilter(scope),
+          trashedAt: { $exists: true },
+        },
+        { projection: { _id: 1 } },
+      ),
+    );
   }
 
   /**
@@ -235,6 +276,7 @@ export class DouyinPublishWorkService {
     const filter: Record<string, unknown> = {
       libraryId: library._id,
       status: params.status,
+      ...ACTIVE_MEDIA,
     };
     const keyword = String(params.keyword ?? '').trim();
     if (keyword) {
@@ -263,13 +305,17 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 查询一组选题已经落入的作品和发布库位置。
+   * @description 查询一组选题已经落入的作品和发布库位置，回收站里的作品没有所在库。
    * @keyword-cn 选题入库位置
    * @keyword-en topic-work-locations
    */
   async locations(topicIds: number[], scope: DouyinPublishScope) {
     const rows = await this.works
-      .find({ ...this.scopeFilter(scope), topicId: { $in: topicIds } })
+      .find({
+        ...this.scopeFilter(scope),
+        ...ACTIVE_MEDIA,
+        topicId: { $in: topicIds },
+      })
       .project<{ _id: ObjectId; libraryId: ObjectId; topicId: number }>({
         libraryId: 1,
         topicId: 1,
@@ -310,6 +356,7 @@ export class DouyinPublishWorkService {
     const result = await this.works.findOneAndUpdate(
       {
         _id: current._id,
+        ...ACTIVE_MEDIA,
         $and: [
           this.scopeFilter(scope),
           {
@@ -329,27 +376,43 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 删除无有效租约的作品。
-   * @keyword-cn 删除发布作品, 租约删除保护
-   * @keyword-en delete-publish-work, leased-delete-guard
+   * @description 把无有效租约的作品移入回收站，恢复与彻底清除由 DouyinPublishTrashService 负责。
+   * @keyword-cn 删除发布作品, 移入回收站, 租约删除保护
+   * @keyword-en delete-publish-work, move-to-trash, leased-delete-guard
    */
   async remove(id: string, scope: DouyinPublishScope): Promise<void> {
     const current = await this.requireWork(id, scope);
     if (this.isLeased(current)) this.throwLeased();
-    const result = await this.works.deleteOne({
-      _id: current._id,
-      $and: [
-        this.scopeFilter(scope),
-        {
-          $or: [
-            { lockExpireAt: { $exists: false } },
-            { lockExpireAt: null },
-            { lockExpireAt: { $lte: new Date() } },
-          ],
-        },
-      ],
+    const now = new Date();
+    const result = await this.works.updateOne(
+      {
+        _id: current._id,
+        ...ACTIVE_MEDIA,
+        $and: [
+          this.scopeFilter(scope),
+          {
+            $or: [
+              { lockExpireAt: { $exists: false } },
+              { lockExpireAt: null },
+              { lockExpireAt: { $lte: now } },
+            ],
+          },
+        ],
+      },
+      { $set: { trashedAt: now } },
+    );
+    if (result.modifiedCount !== 1) this.throwLeased();
+    void this.behavior?.record({
+      actor: scope,
+      type: 'douyin.work.delete',
+      subject: `douyin-work:${current._id.toHexString()}`,
+      data: {
+        workId: current._id.toHexString(),
+        topicId: current.topicId,
+        title: current.title,
+        publishStatus: current.status,
+      },
     });
-    if (result.deletedCount !== 1) this.throwLeased();
   }
 
   /**
@@ -365,6 +428,7 @@ export class DouyinPublishWorkService {
       {
         libraryId,
         status: 'unpublished',
+        ...ACTIVE_MEDIA,
         $or: [
           { lockExpireAt: { $exists: false } },
           { lockExpireAt: null },
@@ -388,16 +452,21 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 按扫码 token 所属库读取指定作品。
-   * @keyword-cn 小程序读取作品
+   * @description 按扫码 token 所属库读取指定作品；默认不含回收站，只有回写发布结果时才带上。
+   * @keyword-cn 小程序读取作品, 回收站过滤
    * @keyword-en miniapp-get-work
    */
   async getForLibrary(
     id: string,
     libraryId: ObjectId,
+    options: { includeTrashed?: boolean } = {},
   ): Promise<DouyinPublishWorkEntity | null> {
     if (!ObjectId.isValid(id)) return null;
-    return this.works.findOne({ _id: new ObjectId(id), libraryId });
+    return this.works.findOne({
+      _id: new ObjectId(id),
+      libraryId,
+      ...(options.includeTrashed ? {} : ACTIVE_MEDIA),
+    });
   }
 
   /** 平台任务准备失败时释放本次领取，保护已被接管或已发布的作品，避免跳过十分钟。
@@ -412,7 +481,8 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 回写成功、失败或待补ID结果，保护已发布身份并释放租约。
+   * @description 回写成功、失败或待补ID结果，保护已发布身份并释放租约。领取期间过期后被移入回收站的作品照样回写：
+   *   视频已经真的发出去，恢复时要看得到。
    * @keyword-cn 发布结果回写, 释放租约
    * @keyword-en update-publish-result, release-lease
    */
@@ -421,7 +491,9 @@ export class DouyinPublishWorkService {
     libraryId: ObjectId,
     input: DouyinPublishResultDto,
   ): Promise<void> {
-    const current = await this.getForLibrary(id, libraryId);
+    const current = await this.getForLibrary(id, libraryId, {
+      includeTrashed: true,
+    });
     if (!current) throw new NotFoundException('DOUYIN_PUBLISH_WORK_NOT_FOUND');
     if (current.status === 'published' && input.status !== 'published') return;
     const now = new Date();
@@ -658,7 +730,7 @@ export class DouyinPublishWorkService {
   }
 
   /**
-   * @description 读取当前作用域作品，不存在时返回 404。
+   * @description 读取当前作用域作品，不存在或在回收站里时返回 404。
    * @keyword-cn 要求发布作品
    * @keyword-en require-publish-work
    */
@@ -671,6 +743,7 @@ export class DouyinPublishWorkService {
     const work = await this.works.findOne({
       _id: new ObjectId(id),
       ...this.scopeFilter(scope),
+      ...ACTIVE_MEDIA,
     });
     if (!work) throw new NotFoundException('DOUYIN_PUBLISH_WORK_NOT_FOUND');
     return work;

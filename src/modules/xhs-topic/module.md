@@ -89,6 +89,8 @@
 - `XhsTopicRepositoryService({ db, cleanupSettings })` — 管理租户用户隔离的 MongoDB 选题集合，列表清理时间按租户清理设置计算 | keywords: 选题数据库服务, 租户隔离, topic-repository, tenant-isolation
 - `XhsTopicRepositoryService.ensureIndexes()` — 创建业务 ID、作用域、父子关系及自动清理时钟索引 | keywords: 选题索引, 父子关系, 清理时钟, topic-indexes, parent-child-relation, cleanup-clock
 - `XhsTopicRepositoryService.listStoredArticleTopicIds(scope, topicIds)` — 在给定子选题里挑出已存入文章库的那些 ID，按选题 ID 反查而不按 userId 关联 | keywords: 已入库子选题, 文章库来源, stored-topic-ids, article-library-source
+- `XhsTopicRepositoryService.listTrashedArticleTopicIds(scope, topicIds)` — 挑出文章只剩在回收站里的子选题，看板与 AI 资料据此排除 | keywords: 回收站选题, 看板排除, trashed-topic-ids, dashboard-exclusion
+- `XhsTopicRepositoryService.findArticleTopicIds(filter)` — 按子选题反查有匹配文章的选题 ID | keywords: 反查入库文章, find-article-topic-ids
 - `XhsTopicRepositoryService.listWorkspace(scope,options?)` — 聚合当前用户的真实母题、固定配图标签与按需保留的已入库子题，`idleCleanupAt` / `draftCleanupAt` 按租户清理设置计算、关闭时为空；先不带文章读全部母子题，只为要展示的子题补读文章，`withArticles: false` 时完全不读文章 | keywords: 读取选题工作台, 母子聚合, 保留已入库子题, 按需读取文章, list-topic-workspace, parent-child-aggregation, include-stored-topics, lazy-article-load
 - `XhsTopicRepositoryService.listArticleLocations(scope, topicIds)` — 先按选题集合确认归属，再按 `meta.xhsTopicId` 一次查出子选题所在文章库与库内文章，同一子选题取最早入库那篇 | keywords: 查询文章所在库, 保存转移动, locate-topic-articles, save-as-move
 - `XhsTopicRepositoryService.describeChildTopic(entity, scope)` — 把一条子选题实体转成与工作台列表相同的接口视图，供只回传改动那篇的接口使用 | keywords: 单篇子选题视图, 只回改动选题, single-child-topic-view, changed-topic-response
@@ -411,3 +413,5 @@
 **失败信息分层**：失败结果分三层下发——`error` 是失败码，`errorMessage` 是给用户看的短文案（Todo `abnormalReason` 同步写它），`errorDetail` 是原始明细（底层异常原文、生文不完整时模型的交付问题，截 2000 字）。模型输出解析失败、网络异常这类未知错误不再把异常原文当失败码，统一记为 `XHS_ARTICLE_GENERATION_FAILED`「文章生成失败，请稍后重试。」，原文进 `errorDetail` 与服务端错误日志（带堆栈）；工作台只展示 `errorMessage`，把 `errorDetail` 打到控制台并收录进运维上报。历史记录由 `readTodoFailure` 读取时按同一规则收敛，无需迁移数据。
 
 **行为埋点**：经 [behavior](../behavior/module.md) 记录（注入可选，记录失败不影响主流程）：候选生成完成记 `xhs.topic.candidates`（`XhsTopicService.generate`），入库记 `xhs.topic.accept`（`XhsTopicRepositoryService.createMany`，和同一 `sourceTodoId` 的候选对照得出没选的）；开始生成 / 改写记 `xhs.article.generate`，落库成功记 `xhs.article.generated`（AI 原稿快照，子选题上的文章之后会被改掉），失败记 `xhs.article.failed`（`XhsArticleGenerationService`）；`updateArticle` 记 `xhs.article.edit`（标题、正文、标签、配图数、手改画板数的前后快照，30 分钟内连续保存并成一条）。
+
+**与文章回收站的关系**：文章在回收站期间，来源子选题仍算已入库（不当草稿展示、不被自动清理），但不出现在数据看板和独立子选题列表里；恢复文章后自动回来，彻底清除最后一篇后回到未生成。自动清理用 `listWorkspace` 的 `includeTrashedArticles` 识别这些选题并跳过。

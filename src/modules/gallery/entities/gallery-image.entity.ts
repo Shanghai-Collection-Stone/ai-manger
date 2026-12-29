@@ -1,9 +1,10 @@
 import { ObjectId } from 'mongodb';
+import type { MediaTrashState } from '../../media-trash/media-trash.js';
 
 /** @description 数据可见范围：platform=全局可见，tenant=仅限指定租户 */
 export type GalleryScope = 'platform' | 'tenant';
 
-export interface GalleryImageEntity {
+export interface GalleryImageEntity extends MediaTrashState {
   _id: ObjectId;
   id: number;
   userId: string;
@@ -60,6 +61,8 @@ export interface GalleryImageEntity {
   isUsed?: boolean;
   /** @description 首次被标记 isUsed=true 的时间 */
   usedAt?: Date;
+  /** @description 原文件内容的 SHA-256，上传前去重用；旧图片没有 */
+  fingerprint?: string;
   embedding: number[];
   createdAt: Date;
   updatedAt: Date;
@@ -97,6 +100,8 @@ export interface GalleryImageCreateInput {
   absPath?: string;
   /** @description 由服务端生成的 OSS 对象键。 */
   ossKey?: string;
+  /** @description 原文件内容的 SHA-256，由前端在压缩前计算。 */
+  fingerprint?: string;
   mimeType?: string;
   size?: number;
   /** @description 图片宽度（像素） */

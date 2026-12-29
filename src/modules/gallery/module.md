@@ -9,6 +9,7 @@
 ## 文件清单 (File List)
 
 - `controller/gallery.controller.ts`
+- `controller/gallery-tag-admin.controller.ts` — 标签统计、合并、清理、同义词，以及图库操作记录与撤销。
 - `controller/gallery.dto.ts`
 - `entities/gallery-group.entity.ts`
 - `entities/gallery-image.entity.ts`
@@ -25,6 +26,7 @@
 - `services/gallery-oss-upload.spec.ts` — OSS 上传登记、未配置报错、标签登记失败回滚与删图清理。
 - `services/gallery-list-query.spec.ts`
 - `services/gallery-embedding.spec.ts` — 全 0 向量不入库、零查询向量的相似检索不读库、重建向量不用 0 覆盖、分组向量同口径。
+- `services/gallery-tag-admin.service.ts` — 跨图库与视频库的标签统计、合并替换与空标签清理。
 - `services/gallery-tag-library.service.ts`
 - `services/gallery-tag-library.service.spec.ts` — 新建标签库为空、旧租户已有的标签库（含早期写入的门店 / 活动预设）原样返回不改写；未分类标签走关联表统计并排除已归类与系统标签。
 - `services/gallery-tag-link.service.ts` — 标签字典与图片标签关联服务：同步关联、回填标签、标签换算图片 ID、只扫索引的标签统计。
@@ -56,6 +58,11 @@
 - `GalleryController.updateGroup(id, body, req)` — `POST groups/:id` 改名或改描述标签，必须带 token 且只能改自己本租户的分组；系统固定分组拒绝改名 | keywords: 更新图库组, 分组归属校验, update-gallery-group, group-ownership-check
 - `GalleryController.deleteGroup(id, req)` — `POST groups/:id/delete` 删除分组，必须带 token 且只能删自己本租户的分组；系统固定分组拒绝删除 | keywords: 删除图库组, 分组归属校验, delete-gallery-group, group-ownership-check
 - `deleteImagesBatch`: `POST images/batch-delete` 批量删除当前租户可见图片(body `{ ids[] }`),镜像 `images/tags/batch` 参数校验 | keywords: gallery batch delete images, 图库批量删除
+- `GalleryController.deleteImage(id,req)` — 旧版单项删除入口，将图片移入回收站 | keywords: 图片删除入口, 移入回收站, delete-image-endpoint, move-to-trash
+- `GalleryController.listTrash(req,cursorId?,limit?)` — 分页读取租户图库回收站 | keywords: 图库回收站入口, 游标分页, list-gallery-trash, cursor-pagination
+- `GalleryController.moveToTrash(req,{ids})` — 将图片移入回收站 | keywords: 图片移入回收站, 批量操作, move-image-to-trash, batch-trash
+- `GalleryController.restoreTrash(req,{ids})` — 恢复回收站图片 | keywords: 恢复图片入口, 回收站恢复, restore-image-endpoint, trash-restore
+- `GalleryController.purgeTrash(req,{ids?,all?})` — 永久清除回收站图片 | keywords: 图片彻底清除入口, 清空回收站, purge-image-endpoint, empty-gallery-trash
 - `listMaterialStyles`: `GET material-styles` 列出 AI 素材可选的风格预设与分组，只下发 id/展示名/分组/气质概括，提示词留服务端，缩略图由安装包按同名 id 自带 | keywords: 素材风格列表, list-material-styles
 - `detectMaterialTextIntent(prompt)` — 判断用户描述是否明确要求或排除画面文字，未明确要求时回落到无字贴纸 | keywords: 文字意图识别, 素材文字需求, material-text-intent, detect-text-intent
 - `buildAiMaterialPrompt({ rawPrompt, stylePreset, referenceImageUrl, wantsText })` — 以用户原始描述为最高内容优先级拼装素材提示词，风格与默认贴纸规格只补足未说明部分 | keywords: 素材提示词, 描述优先, build-ai-material-prompt, prompt-first
@@ -127,8 +134,14 @@
 - `compressImageInPlace({ filePath, maxWidth?, maxHeight?, quality? })`: 原图保质量压缩就地替换(默认 1600x1600/q75,仅压缩收益>1KB 才原子替换,失败回滚)。普通批量上传(controller compressUploadFiles)与 ZIP 批量导入(zip-import runJob)共用同一压缩口径/compress image in place keep quality | keywords: compress image in place keep quality, 原图保质量压缩
 - `GalleryService.sampleRandom({ userId?, tenantId?, groupId?, tags?, imageType?, excludedGroupIds?, excludedTags?, limit?, includeUsed? })` — 从全部可见图片或所选标签并集随机采样；`imageType=regular` 排除拼图、封面标签与 AI 素材 | keywords: 图库随机采样, 标签随机取图, gallery-random-sample, tag-random-selection
 - `GalleryService.updateTagsBatch({ userId?, tenantId?, ids, addTags?, removeTags? })` — 批量为当前租户可见图片增删标签 | keywords: 批量改标签, 租户可见范围, batch-update-tags, tenant-visibility
-- `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片记录并清理原图与本地缩略图 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
-- `deleteManyImages({ userId?, tenantId?, ids })`: 批量删除当前租户可见图片,逐条复用单删逻辑互不阻断,返回 {deleted, failed, deletedIds} | keywords: gallery batch delete images, 图库批量删除
+- `GalleryService.deleteImage({ userId?, tenantId?, id })` — 将单张图片移入回收站 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
+- `deleteManyImages({ userId?, tenantId?, ids })` — 批量移入回收站，返回实际命中的 ID | keywords: gallery batch delete images, 图库批量删除
+- `GalleryService.listTrashedImages(tenantId?,page?)` — 分页返回回收站图片与标签 | keywords: 图库回收站, 图片分页, gallery-trash, trash-image-page
+- `GalleryService.listTrashedImageIds(tenantId?)` — 读取回收站编号用于过滤标签统计 | keywords: 回收站图片编号, 标签过滤, trashed-image-ids, filter-image-tags
+- `GalleryService.restoreTrashedImages(tenantId,ids)` — 恢复图片原有记录 | keywords: 恢复图片, 回收站恢复, restore-images, trash-restore
+- `GalleryService.purgeTrashedImages(tenantId,ids?)` — 永久清除或清空图片回收站 | keywords: 彻底清除图片, 清空回收站, purge-images, empty-gallery-trash
+- `GalleryService.cleanupTrashedImage(row)` — 核对引用后清理原图、缩略图与标签关联 | keywords: 图片物理清理, 共享文件保护, cleanup-image-files, protect-shared-files
+- `GalleryService.unlinkIfSafe(path)` — 删除安全路径内的本地文件，失败交给回收站重试 | keywords: 删除图片文件, 清理重试, unlink-gallery-file, retry-cleanup
 - `GalleryGroupService.ensureIndexes()` — 建立用户与租户分组时间线索引 | keywords: gallery, groups, mongo, group-timeline-index
 - `GalleryGroupService.findOrCreateSceneGroup(userId, tenantId?)` — 查找或创建当前用户在本租户的「场景图库」固定分组（`system=store-visit-scene`），已有同名普通分组时收编，同一作用域并发只建一次 | keywords: 场景图库分组, 固定分组, scene-gallery-group, system-group
 - `GalleryGroupService.findAccessibleGroup(id, userId, tenantId?)` — 在 token 用户本租户可见范围内（与 `listAccessibleGroups` 同口径）读取分组 ID 与系统固定标识，不存在或属于他人时为空，供改名删除校验归属与固定分组保护 | keywords: 可见分组读取, 分组归属校验, 分组保护, find-accessible-group, group-ownership-check, group-protection
@@ -165,8 +178,8 @@
 - `GalleryTagLinkService.tagNamesByIds(tagIds)` — 按标签 ID 读取标签名 | keywords: 标签名读取, 字典查询, tag-names-by-ids, dictionary-lookup
 - `GalleryTagLinkService.imageIdsWithAnyTag(scopeKey, names)` — 作用域内带任一标签的图片 ID | keywords: 任一标签图片, 标签换算图片ID, image-ids-with-any-tag, tag-to-image-ids
 - `GalleryTagLinkService.imageIdsWithAllTags(scopeKey, names)` — 作用域内同时带全部标签的图片 ID | keywords: 全部标签图片, 多标签且筛选, image-ids-with-all-tags, multi-tag-and
-- `GalleryTagLinkService.countDistinctTags(scopeKey)` — 作用域内实际被使用的不同标签数 | keywords: 标签总数统计, 作用域去重, count-distinct-tags, scope-distinct
-- `GalleryTagLinkService.listTagNames({ scopeKey?, imageIds? })` — 列出被图片使用过的标签名 | keywords: 已用标签列表, 按图片范围列标签, list-used-tag-names, tags-in-image-range
+- `GalleryTagLinkService.countDistinctTags(scopeKey,excludeImageIds?)` — 统计指定范围内不同标签数，可排除回收站图片 | keywords: 标签总数统计, 作用域去重, count-distinct-tags, scope-distinct
+- `GalleryTagLinkService.listTagNames({ scopeKey?, imageIds?, excludeImageIds? })` — 列出指定图片范围内使用过的标签名 | keywords: 已用标签列表, 按图片范围列标签, list-used-tag-names, tags-in-image-range
 - `GalleryTagLinkService.countImagesPerTag({ scopeKey, excludeTagNames?, excludeImageIds?, onlyImageIds?, limit? })` — 按标签统计图片数，数量倒序、同数按名升序 | keywords: 按标签计数, 热门标签排行, count-images-per-tag, top-tag-ranking
 - `GalleryTagLinkService.countSharedTagsByImage(scopeKey, names, excludeImageId)` — 统计其他图片与给定标签的共同标签数 | keywords: 共同标签计数, 相似图兜底, count-shared-tags, similar-image-fallback
 - `same(a, b)` — 测试里比较两个值是否相等，ObjectId 按值比较 | keywords: 测试值相等, ObjectId比较, test-value-equal, objectid-compare
@@ -175,6 +188,59 @@
 - `createLinkService()` — 构造使用内存字典与关联集合的关联服务 | keywords: 关联服务测试桩, 内存字典, tag-link-fixture, in-memory-dictionary
 - `createTagLinks()` — 列表查询测试的标签关联服务替身 | keywords: 标签关联替身, 标签换算图片, tag-link-double, tag-to-image-ids
 - `createService(seed?)` — 标签库测试的内存标签库集合与标签关联服务替身 | keywords: 标签库测试桩, 内存集合, tag-library-test-stub, in-memory-collection
+
+**标签管理、批量与撤销**
+
+- `detectGeneratedImageKindByName()` — 根据文件名识别是否为动态封面/动态拼图导入 | keywords: detect generated image kind by name
+- `readText()` — 只接受字符串查询参数，重复参数等非字符串一律当没传 | keywords: 读取查询文本, read-query-text
+- `splitQueryList()` — 拆分逗号分隔的查询参数 | keywords: 查询列表拆分, split-query-list
+- `readFingerprint()` — 只接受 64 位十六进制的内容指纹 | keywords: 内容指纹校验, read-fingerprint
+- `readUploadItems()` — 读取上传清单里每张图各自的标签、备注与指纹，按文件下标对齐；没传时返回空数组，全部沿用整批设置 | keywords: 逐图上传清单, 单图标签备注, per-file-upload-manifest, per-image-metadata
+- `GalleryController.prioritizeDefaultGroups()` — 将默认动态分组（动态封面/动态拼图）固定置顶展示 | keywords: prioritize default generated groups
+- `GalleryController.selection()` — 返回当前筛选条件下的全部图片编号与总数，供跨分页全选；条件与列表接口一致 | keywords: 跨页全选端点, 筛选结果总数, select-all-endpoint, filtered-total
+- `GalleryController.checkDuplicateImages()` — 上传前按原文件指纹查重，返回图库里已有的图片 | keywords: 图片查重端点, check-duplicate-images-endpoint
+- `GalleryImageFilter` — 图片列表与跨页全选共用的筛选条件，两处结果始终一致 | keywords: 图库筛选条件, 跨页全选条件, gallery-filter, cross-page-selection-filter
+- `GalleryService.canonicalTags()` — 写入前按共用字典归一标签：套同义词，并对齐写法不同的已有标签 | keywords: 图片标签归一, 同义词, canonical-image-tags, tag-alias
+- `GalleryService.buildFilterClauses()` — 把筛选条件换算成查询子句，列表分页与跨页全选共用 | keywords: 图库筛选子句, 跨页全选, gallery-filter-clauses, cross-page-selection
+- `GalleryService.categoryTagGroups()` — 按分类 ID 取出各分类的标签；分类已删除或没有标签时忽略 | keywords: 分类标签读取, 缺少类别筛选, category-tag-groups, missing-category-filter
+- `GalleryService.selectAccessibleImageIds()` — 返回符合筛选条件的全部图片编号，用于跨分页全选；排序与分页参数不影响结果 | keywords: 跨页全选图片, 筛选结果编号, select-all-image-ids, filtered-image-ids
+- `GalleryService.findDuplicateImages()` — 按原文件指纹查找图库里已有的图片；没有指纹的旧图片查不出来，不按文件名猜 | keywords: 图片去重检查, 内容指纹, find-duplicate-images, content-fingerprint
+- `GalleryService.trackChange()` — 把本次写入的备注、收藏、人脸保护与分组记入撤销快照 | keywords: 记录字段变化, 撤销快照, track-field-change, undo-snapshot
+- `GalleryService.describeBatchEdit()` — 用一句话概括批量编辑内容，显示在操作记录里 | keywords: 批量编辑摘要, 操作记录标题, describe-batch-edit, operation-title
+- `GalleryService.restoreOperationItems()` — 撤销图片操作：移入回收站的恢复，字段改动按快照还原；之后又被改过的字段不覆盖，这张图计为未恢复 | keywords: 撤销图片操作, 不覆盖新修改, restore-image-operation, keep-newer-edits
+- `GalleryService.countTaggedImages()` — 统计带有任一给定标签的图片数，分开给出正常图片与回收站图片，用于合并前预览 | keywords: 合并影响预览, 标签图片计数, merge-impact-preview, tagged-image-count
+- `GalleryService.replaceTags()` — 把图片上的来源标签换成目标标签，可把原标签名追加到备注；回收站里的图片一并处理，恢复后不会带回旧标签。 备注追加后会超过 500 字的图片保留原备注并计数，不截断已有内容 | keywords: 图片标签替换, 原标签写入备注, replace-image-tags, source-tag-to-note
+- `GalleryService.listOriginalImageIds()` — 用户上传的原图编号，用来区分标签下的原图与生成素材 | keywords: 原图编号, 上传图片范围, original-image-ids, uploaded-range
+- `GalleryService.mergeNoteLines()` — 按行合并备注并去掉重复行，不限制长度 | keywords: 备注按行合并, 去重, merge-note-lines, deduplicate-lines
+- `GalleryGroupService.createGeneratedGroup()` — 创建动态生成图片默认分组（封面/拼图） | keywords: create default generated image group
+- `GalleryGroupService.findOrCreateCollageGroup()` — 兼容旧接口：查找或创建“动态拼图”默认分组 | keywords: find or create collage group (compat)
+- `GalleryTagLibraryService.countVideoTags()` — 统计当前租户正常视频上不在排除名单里的标签，与图片标签合成同一份未归类列表 | keywords: 视频未归类标签, 统一字典, uncategorized-video-tags, shared-dictionary
+- `GALLERY_SYSTEM_TAGS` — 由程序写入并按字面值识别的全部标签，不能合并、改名、清理或设同义词 | keywords: 系统标签全集, 标签保护, all-system-tags, protected-tags
+- `GalleryTagAlias` — 同义词映射：写入 `alias` 时自动改用 `tag`，图库与视频库共用 | keywords: 标签同义词, 同义词映射, tag-alias, alias-mapping
+- `GalleryTagLibraryEntity` — 每个图库可见作用域唯一的标签库记录 | keywords: 标签库实体, 租户作用域, tag-library-entity, tenant-scope
+
+### controller/gallery-tag-admin.controller.ts
+
+- `GalleryTagAdminController` — 标签统计、合并、清理、同义词，以及图库操作记录与撤销的接口；租户与用户只取登录身份 | keywords: 标签管理控制器, 图库操作记录, gallery-tag-admin-controller, gallery-operations
+- `GalleryTagAdminController.canEditVideos()` — 登录用户能否编辑视频库；合并标签会同时改图片和视频 | keywords: 视频编辑权限检查, can-edit-videos
+- `GalleryTagAdminController.scope()` — 从登录守卫取得租户与用户 | keywords: 登录范围, auth-scope
+- `GalleryTagAdminController.summary()` — 返回各标签的原图、生成素材、视频、回收站数量和空标签名单 | keywords: 标签统计端点, tag-summary-endpoint
+- `GalleryTagAdminController.previewMerge()` — 预览标签合并影响的数量 | keywords: 合并预览端点, preview-merge-endpoint
+- `GalleryTagAdminController.merge()` — 合并或替换标签，可把原标签名写入备注并记成同义词 | keywords: 标签合并端点, merge-tags-endpoint
+- `GalleryTagAdminController.cleanupEmpty()` — 清理选中的空标签，执行时重新核对使用情况 | keywords: 空标签清理端点, cleanup-empty-tags-endpoint
+- `GalleryTagAdminController.saveAliases()` — 整体保存同义词映射 | keywords: 同义词保存端点, save-aliases-endpoint
+- `GalleryTagAdminController.listOperations()` — 列出图库与标签的批量操作记录 | keywords: 图库操作记录端点, list-gallery-operations-endpoint
+- `GalleryTagAdminController.undo()` — 撤销一次图库批量操作或标签合并；之后又被改过的素材不覆盖 | keywords: 撤销图库操作端点, undo-gallery-operation-endpoint
+
+### services/gallery-tag-admin.service.ts
+
+- `GalleryTagUsage` — 单个标签的使用统计：原图、生成素材、视频分开计数，回收站单列 | keywords: 标签使用统计, 原图与生成素材, tag-usage, original-and-generated
+- `GalleryTagAdminService` — 跨图库与视频库的标签管理：使用统计、合并替换、空标签清理 | keywords: 标签管理服务, 标签合并, gallery-tag-admin, merge-tags
+- `GalleryTagAdminService.summary()` — 统计每个标签的原图、生成素材、视频与回收站数量；`empty` 是连回收站在内都没有素材使用的标签 | keywords: 标签使用统计, 空标签识别, summarize-tags, find-empty-tags
+- `GalleryTagAdminService.readMerge()` — 校验合并入参：来源去重并剔除目标自身，系统标签不能参与 | keywords: 合并入参校验, 系统标签保护, validate-merge-input, protect-system-tags
+- `GalleryTagAdminService.previewMerge()` — 预览合并会影响多少图片和视频，不写入数据 | keywords: 合并预览, preview-tag-merge
+- `GalleryTagAdminService.merge()` — 把多个来源标签合并为目标标签，同时处理图片、视频、标签分类和同义词，并记成一条可撤销的操作 | keywords: 标签一键合并, 标签替换, merge-tags, replace-tags
+- `GalleryTagAdminService.cleanupEmpty()` — 清理空标签：执行时重新核对一次，期间已被使用的标签保留 | keywords: 清理空标签, 执行前复核, cleanup-empty-tags, recheck-before-cleanup
 
 ## 关键词索引 (Keyword Index)
 
@@ -282,6 +348,11 @@
 | 标签随机取图 | tag-random-selection |
 | 批量改标签 | batch-update-tags |
 | 删除图片 | delete-image |
+| 图库回收站 | gallery-trash |
+| 恢复图片 | restore-images |
+| 彻底清除图片 | purge-images |
+| 回收站图片编号 | trashed-image-ids |
+| 共享文件保护 | protect-shared-files |
 | 场景图库分组 | scene-gallery-group |
 | 固定分组 | system-group |
 | 可见分组读取 | find-accessible-group |
@@ -410,12 +481,58 @@
 | 跳过无效向量 | skip-invalid-vector |
 | 向量测试替身 | embedding-test-double |
 | 图片服务桩 | gallery-service-stub |
+| 读取查询文本 | read-query-text |
+| 查询列表拆分 | split-query-list |
+| 内容指纹校验 | read-fingerprint |
+| 逐图上传清单 | per-file-upload-manifest |
+| 跨页全选端点 | select-all-endpoint |
+| 图片查重端点 | check-duplicate-images-endpoint |
+| 图库筛选条件 | gallery-filter |
+| 图片标签归一 | canonical-image-tags |
+| 图库筛选子句 | gallery-filter-clauses |
+| 分类标签读取 | category-tag-groups |
+| 跨页全选图片 | select-all-image-ids |
+| 图片去重检查 | find-duplicate-images |
+| 记录字段变化 | track-field-change |
+| 批量编辑摘要 | describe-batch-edit |
+| 撤销图片操作 | restore-image-operation |
+| 合并影响预览 | merge-impact-preview |
+| 图片标签替换 | replace-image-tags |
+| 原图编号 | original-image-ids |
+| 备注按行合并 | merge-note-lines |
+| 视频未归类标签 | uncategorized-video-tags |
+| 系统标签全集 | all-system-tags |
+| 标签同义词 | tag-alias |
+| 标签库实体 | tag-library-entity |
+| 标签管理控制器 | gallery-tag-admin-controller |
+| 视频编辑权限检查 | can-edit-videos |
+| 登录范围 | auth-scope |
+| 标签统计端点 | tag-summary-endpoint |
+| 合并预览端点 | preview-merge-endpoint |
+| 标签合并端点 | merge-tags-endpoint |
+| 空标签清理端点 | cleanup-empty-tags-endpoint |
+| 同义词保存端点 | save-aliases-endpoint |
+| 图库操作记录端点 | list-gallery-operations-endpoint |
+| 撤销图库操作端点 | undo-gallery-operation-endpoint |
+| 标签使用统计 | tag-usage |
+| 标签管理服务 | gallery-tag-admin |
+| 标签使用统计 | summarize-tags |
+| 合并入参校验 | validate-merge-input |
+| 合并预览 | preview-tag-merge |
+| 标签一键合并 | merge-tags |
+| 清理空标签 | cleanup-empty-tags |
 
 ## 类型导出 (Type Exports)
 
 `GalleryImageEntity`、`GalleryPublicImage`、`GalleryGroupEntity` 及对应请求类型；公开图片排除 Mongo 主键、向量与 OSS 对象键。`GalleryImageDocument` 为图片实际落库形状（含可选的 `ossKey`）；`GalleryView` 为图库浏览范围；`GalleryTagEntity` / `GalleryImageTagEntity` 为标签字典与图片标签关联；`resolveGalleryTagScopeKey`、`GALLERY_PLATFORM_SCOPE_KEY` 供标签库与迁移脚本共用作用域口径。
 
 ## 模块功能描述 (Module Feature Description)
+
+图库回收站接口为 `GET /gallery/trash`（支持 `cursorId` 或 `offset`，返回 `{items,total}`）与 `POST /gallery/trash/move|restore|purge`，校验 `Gallery` 权限和当前租户。普通图库列表、相似图和统计排除已移入回收站的图片。恢复沿用 ID 与标签关联。永久清除时按实际 OSS 对象键或本地路径查引用，有正常或可恢复图片使用时保留共享文件。原图和缩略图清理后清除记录及其标签关联，失败项继续保留供重试。图库上传使用独立文件名或对象键，永久清除后同内容仍可上传。
+
+**批量、标签管理与撤销**：`GET /gallery` 与 `GET /gallery/selection` 用同一组筛选条件（`tags` + `tagMatch`、`excludeTags`、`missingCategoryIds`、分组含 `none` 未分组、收藏、关键词），后者返回全部编号与总数，供跨页全选。批量修改、移入回收站、标签合并和空标签清理都经 [media-catalog](../media-catalog/module.md) 记下改动前后的快照，返回操作编号，可用 `POST /gallery/operations/:id/undo` 撤销。标签写入前统一套同义词并对齐已有写法。合并标签会同时改图片和视频，需要视频库的编辑权限；系统标签不能合并或清理。备注追加后超过 500 字的保持原备注，单独计入 `noteSkipped`，不截断。
+
+**查重**：上传时可附带原图指纹 `fingerprint`，`POST /gallery/images/check-duplicates` 按租户查出已有的相同图片。早先上传的图片没有指纹，不会被查出。
 
 **模块描述**
 
@@ -462,8 +579,8 @@
   - `getImageDimensionsFromFile`: 使用 jimp 读取图片尺寸
   - `GalleryController.requireUserScope(req?)` — 从 Bearer token 解析 `{ userId, tenantId }`，userId 只认 token；控制器所有用到 userId 的入口共用，请求体 / 查询参数里的 userId 一律不再读取 | keywords: token用户解析, 身份防冒用, require-user-scope, token-user-identity
   - `GalleryController.createGroup(body, req)` — `POST groups` 创建图库组，userId 与 tenantId 都取 token，与 `GET groups` 可见口径一致 | keywords: 创建图库组, 租户归属, create-gallery-group, tenant-ownership
-  - `deleteImage`: `POST images/:id/delete` 删除当前租户可见的单张图片，无请求体
-  - `deleteImagesBatch`: `POST images/batch-delete` 批量删除当前租户可见图片(body `{ ids[] }`),镜像 `images/tags/batch` 参数校验 | keywords: gallery batch delete images, 图库批量删除
+  - `deleteImage`: `POST images/:id/delete` 将当前租户可见的单张图片移入回收站，无请求体
+  - `deleteImagesBatch`: `POST images/batch-delete` 批量移入回收站，传入 `{ ids[] }` | keywords: gallery batch delete images, 图库批量删除
   - `listMaterialStyles`: `GET material-styles` 列出 AI 素材可选的风格预设与分组，只下发 id/展示名/分组/气质概括，提示词留服务端，缩略图由安装包按同名 id 自带 | keywords: 素材风格列表, list-material-styles
   - `detectMaterialTextIntent(prompt)` — 判断用户描述是否明确要求或排除画面文字，未明确要求时回落到无字贴纸 | keywords: 文字意图识别, 素材文字需求, material-text-intent, detect-text-intent
   - `buildAiMaterialPrompt({ rawPrompt, stylePreset, referenceImageUrl, wantsText })` — 以用户原始描述为最高内容优先级拼装素材提示词，风格与默认贴纸规格只补足未说明部分 | keywords: 素材提示词, 描述优先, build-ai-material-prompt, prompt-first
@@ -583,8 +700,8 @@ AI 生图入库通道：图库 AI 素材接口与抖音分镜画面重生成共�
   - `GalleryService.listTopTagsWithCount(input)` — 按图片数倒序列出热门标签（排除已使用），计数在关联表完成 | keywords: 热门标签推荐, 按图片数排行, list-top-tags, tag-count-ranking
   - `markUsedBatch`: 批量标记图片为已使用 (isUsed=true,usedAt=now),生成图组/拼图完成后调用,reset=true 可反向重置/mark images as used
   - `GalleryService.updateTagsBatch({ userId?, tenantId?, ids, addTags?, removeTags? })` — 批量为当前租户可见图片增删标签 | keywords: 批量改标签, 租户可见范围, batch-update-tags, tenant-visibility
-  - `GalleryService.deleteImage({ userId?, tenantId?, id })` — 删除当前租户可见的单张图片记录并清理原图与本地缩略图 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
-  - `deleteManyImages({ userId?, tenantId?, ids })`: 批量删除当前租户可见图片,逐条复用单删逻辑互不阻断,返回 {deleted, failed, deletedIds} | keywords: gallery batch delete images, 图库批量删除
+  - `GalleryService.deleteImage({ userId?, tenantId?, id })` — 将当前租户可见的图片移入回收站 | keywords: 删除图片, 租户可见范围, delete-image, tenant-visibility
+  - `deleteManyImages({ userId?, tenantId?, ids })` — 批量移入回收站，返回实际命中的 ID | keywords: gallery batch delete images, 图库批量删除
 
 **gallery-group.service.ts**
 

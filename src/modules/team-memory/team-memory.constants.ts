@@ -18,10 +18,13 @@ export const WORK_EVENT_TYPES: readonly BehaviorEventType[] = [
   'douyin.video.saved',
   'douyin.work.save',
   'douyin.work.publish',
+  'douyin.work.delete',
+  'douyin.work.restore',
   'douyin.topic.delete',
   'xhs.article.save',
   'xhs.article.publish',
   'xhs.article.delete',
+  'xhs.article.restore',
 ];
 
 /** 定时整理间隔 */

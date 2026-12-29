@@ -1,6 +1,8 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { ObjectId } from 'mongodb';
 import { GalleryService } from './gallery.service.js';
+import { MemoryDb } from '../../netdisk/services/drive-memory-db.test-spec.js';
+import { MediaTrash } from '../../media-trash/media-trash.js';
 
 /**
  * @description 以集合和对象存储替身验证图库的 OSS 上传、登记与清理。
@@ -100,14 +102,45 @@ describe('图库 OSS 图片', () => {
     expect(f.oss.deleteObjects).toHaveBeenCalledWith([f.ossKey]);
   });
 
-  it('删除当前租户的图库图片时清理登记的 OSS 对象', async () => {
+  it('移入回收站保留标签，清除最后一条引用才删除 OSS 对象', async () => {
     const f = galleryOssFixture();
-    await expect(
-      f.service.deleteImage({ tenantId: 'tenant-a', id: 5 }),
-    ).resolves.toEqual({ ok: true });
-    expect(f.images.findOne).toHaveBeenCalledWith({
-      $and: [{ tenantId: 'tenant-a' }, { id: 5 }],
-    });
-    expect(f.oss.deleteObjects).toHaveBeenCalledWith([f.ossKey]);
+    const images = new MemoryDb().collection('gallery_images');
+    Object.assign(f.service, { images, trash: new MediaTrash(images as never) });
+    for (const id of [5, 6]) await images.insertOne({ _id: new ObjectId(), id, tenantId: 'tenant-a', ossKey: f.ossKey });
+
+    await expect(f.service.deleteImage({ tenantId: 'tenant-a', id: 5 })).resolves.toEqual({ ok: true });
+    expect(f.oss.deleteObjects).not.toHaveBeenCalled();
+    expect(f.tagLinks.removeImages).not.toHaveBeenCalled();
+    await expect(f.service.purgeTrashedImages('tenant-b', [5])).resolves.toEqual({ purgedIds: [], failedIds: [] });
+    await expect(f.service.purgeTrashedImages('tenant-a', [5])).resolves.toEqual({ purgedIds: [5], failedIds: [] });
+    expect(f.oss.deleteObjects).not.toHaveBeenCalled();
+    expect(f.tagLinks.removeImages).toHaveBeenCalledWith([5]);
+
+    await f.service.deleteImage({ tenantId: 'tenant-a', id: 6 });
+    f.oss.deleteObjects.mockResolvedValueOnce({ deleted: 0, failed: [f.ossKey] });
+    await expect(f.service.purgeTrashedImages('tenant-a')).resolves.toEqual({ purgedIds: [], failedIds: [6] });
+    await expect(f.service.restoreTrashedImages('tenant-a', [6])).resolves.toEqual([]);
+    await expect(f.service.purgeTrashedImages('tenant-a')).resolves.toEqual({ purgedIds: [6], failedIds: [] });
+    expect(f.oss.deleteObjects).toHaveBeenLastCalledWith([f.ossKey]);
+    expect(f.tagLinks.removeImages).toHaveBeenLastCalledWith([6]);
+    expect(await images.findOne({ id: 6 })).toBeNull();
+  });
+
+  it('清除后可用同样的文件字节重新上传，使用新的存储键与图片 ID', async () => {
+    const f = galleryOssFixture();
+    const images = new MemoryDb().collection('gallery_images');
+    const secondKey = 'root/gallery/tenant-a/2026/12/second.jpg';
+    const nextId = jest.fn().mockResolvedValueOnce(5).mockResolvedValueOnce(6);
+    f.oss.buildObjectKey.mockReturnValueOnce(f.ossKey).mockReturnValueOnce(secondKey);
+    f.oss.putObject.mockResolvedValueOnce(f.url).mockResolvedValueOnce('https://media.example.test/' + secondKey);
+    Object.assign(f.service, { images, nextId, trash: new MediaTrash(images as never) });
+
+    await f.service.createOssImage(f.input);
+    await f.service.deleteImage({ tenantId: 'tenant-a', id: 5 });
+    await expect(f.service.purgeTrashedImages('tenant-a')).resolves.toEqual({ purgedIds: [5], failedIds: [] });
+    const restoredUpload = await f.service.createOssImage(f.input);
+    expect(f.oss.putObject).toHaveBeenLastCalledWith(secondKey, f.input.data, f.input.mimeType);
+    expect(restoredUpload).toMatchObject({ id: 6 });
+    expect(await images.findOne({ id: 5 })).toBeNull();
   });
 });

@@ -7,15 +7,16 @@ import { ArticleLibraryController } from './controller/article-library.controlle
 import { ArticleLibraryTaskController } from './controller/article-library-task.controller.js';
 import { ArticleLibraryService } from './services/article-library.service.js';
 import { ArticleService } from './services/article.service.js';
+import { ArticleTrashService } from './services/article-trash.service.js';
 
 /**
- * @description 文章库模块：库 CRUD / 文章入库 / 状态更新 / 队列顺序领取 + task-api 入口
+ * @description 文章库模块：库 CRUD / 文章入库 / 状态更新 / 队列顺序领取 / 回收站 + task-api 入口
  * @keyword-en article library module crud queue lease task api
  */
 @Module({
   imports: [DataSourceModule, AdminModule, TodoModule, BehaviorModule],
   controllers: [ArticleLibraryController, ArticleLibraryTaskController],
-  providers: [ArticleLibraryService, ArticleService],
+  providers: [ArticleLibraryService, ArticleService, ArticleTrashService],
   exports: [ArticleLibraryService, ArticleService],
 })
 export class ArticleLibraryModule {}

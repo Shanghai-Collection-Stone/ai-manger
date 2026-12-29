@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { ObjectId, type Db } from 'mongodb';
 import { AdminAuthGuard } from '../../admin/guards/admin-auth.guard';
 import { AdminPoliciesGuard } from '../../admin/guards/policies.guard';
+import { DouyinPublishTrashService } from './douyin-publish-trash.service';
 import { DouyinPublishWorkService } from './douyin-publish-work.service';
 import { DouyinPublishController } from '../controller/douyin-publish.controller';
 import type { AdminRequest } from '../../admin/types/admin-request.types';
@@ -192,6 +193,7 @@ function versionQrTests() {
       providers: [
         { provide: DouyinPublishLibraryService, useValue: f.service },
         { provide: DouyinPublishWorkService, useValue: {} },
+        { provide: DouyinPublishTrashService, useValue: {} },
       ],
     })
       .overrideGuard(AdminAuthGuard)

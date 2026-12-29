@@ -25,6 +25,7 @@ netdisk 模块的 `DriveService`（见 `../netdisk/module.md`），这里只负�
   图片 / 视频直链只记地址（卡片直接显示图或播放），其他文件只记类型。存一条 `{tenantId(空间), url(去 #片段，判重), sourceUrl, kind, title, description, siteName, coverUrl?, videoUrl?, text, fetchError?, createdBy, fetchedAt}`，
   引用是 `link/<_id>`。同一空间同一地址只存一条，6 小时内再贴直接复用（`reused: true`），`refresh` 强制重抓；对方拒绝（403、超时等）也存一条，按地址显示、卡片状态「抓取失败」，
   以前抓到过的内容不被失败覆盖；地址不合法或指向内网照常报 `DRIVE_INVALID_URL` / `DRIVE_URL_FORBIDDEN`。原网页以后打不开，引用的内容还在。
+- **回收站**：移入回收站的文章库文章、抖音作品和视频库视频不出现在可引用数据、作品笔记、历史整理和母选题推理的统计里；引用卡片按不存在处理，恢复后自动回来。对应测试见 `trash-exclusion.spec.ts`。
 - **数据卡片**：笔记里的 `![[data:类型/ID]]` 在阅读时换成卡片，AI 用 MCP `amber_data` 读到同样内容（多带全文 `content`）。
   支持 `douyin-topic`（抖音脚本）、`douyin-work`（抖音发布作品）、`xhs-topic`（小红书子选题）、`article`（文章库）、`video`（视频库）、`link`（外网网页）。
   卡片有标题、归属人、中文状态、开头摘录、成片 / 封面、发布链接、最新表现数据（抖音取 `douyin_data_snapshots` 最新一条，

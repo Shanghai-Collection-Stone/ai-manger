@@ -10,6 +10,7 @@ import { DouyinPublishTokenGuard } from './guards/douyin-publish-token.guard.js'
 import { DouyinPublishWebhookGuard } from './guards/douyin-publish-webhook.guard.js';
 import { DouyinMiniappSchemaService } from './services/douyin-miniapp-schema.service.js';
 import { DouyinPublishLibraryService } from './services/douyin-publish-library.service.js';
+import { DouyinPublishTrashService } from './services/douyin-publish-trash.service.js';
 import { DouyinPublishWorkService } from './services/douyin-publish-work.service.js';
 import { DouyinPublishWebhookService } from './services/douyin-publish-webhook.service.js';
 
@@ -34,6 +35,7 @@ import { DouyinPublishWebhookService } from './services/douyin-publish-webhook.s
     DouyinMiniappSchemaService,
     DouyinPublishLibraryService,
     DouyinPublishWorkService,
+    DouyinPublishTrashService,
     DouyinPublishTokenGuard,
     DouyinPublishWebhookService,
     DouyinPublishWebhookGuard,

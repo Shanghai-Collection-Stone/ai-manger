@@ -7,6 +7,8 @@ import { VideoLibraryService } from '../services/video-library.service';
 import { VideoGroupService } from '../services/video-group.service';
 import { OssStorageService } from '../services/oss-storage.service';
 import { AdminService } from '../../admin/services/admin.service';
+import { MediaOperationService } from '../../media-catalog/services/media-operation.service';
+import { AdminAbilityFactory } from '../../admin/casl/admin-ability.factory';
 
 /**
  * @description 视频库 HTTP 契约测试：路由路径、鉴权、以及桌面端依赖的响应形状。
@@ -21,18 +23,32 @@ describe('VideoLibraryController (HTTP)', () => {
     list: jest.fn(),
     listTags: jest.fn(),
     register: jest.fn(),
+    selectIds: jest.fn(),
+    updateBatch: jest.fn(),
+    findDuplicates: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
+    listTrashedVideos: jest.fn(),
+    restoreTrashedVideos: jest.fn(),
+    purgeTrashedVideos: jest.fn(),
   };
   const groups = {
     list: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     remove: jest.fn(),
+    findById: jest.fn(),
+    reorder: jest.fn(),
+    removeEmpty: jest.fn(),
   };
+  const operations = { list: jest.fn(), undo: jest.fn() };
   const oss = {
     maxBytesOf: jest.fn(),
     createUploadTicket: jest.fn(),
+    isVideoLibraryKey: jest.fn(),
+    listMultipartParts: jest.fn(),
+    signPartUploadUrl: jest.fn(),
+    completeMultipartUpload: jest.fn(),
   };
   const admin = { getUserByToken: jest.fn() };
 
@@ -44,6 +60,8 @@ describe('VideoLibraryController (HTTP)', () => {
         { provide: VideoGroupService, useValue: groups },
         { provide: OssStorageService, useValue: oss },
         { provide: AdminService, useValue: admin },
+        { provide: MediaOperationService, useValue: operations },
+        AdminAbilityFactory,
       ],
     }).compile();
     app = moduleRef.createNestApplication();
@@ -60,6 +78,7 @@ describe('VideoLibraryController (HTTP)', () => {
     admin.getUserByToken.mockResolvedValue({
       username: 'alice',
       tenantId: 'tenant-1',
+      role: 'operator',
     });
   });
 
@@ -70,6 +89,19 @@ describe('VideoLibraryController (HTTP)', () => {
     expect(videos.list).not.toHaveBeenCalled();
   });
 
+  it('回收站必须通过登录及权限检查，清空只在显式确认时执行', async () => {
+    await request(server).get('/api/video-library/trash').expect(401);
+    admin.getUserByToken.mockResolvedValueOnce({ username: 'alice', tenantId: 'tenant-1', role: 'unknown' });
+    await auth(request(server).get('/api/video-library/trash')).expect(403);
+    expect(videos.listTrashedVideos).not.toHaveBeenCalled();
+
+    await auth(request(server).post('/api/video-library/trash/purge').send({ ids: [] })).expect(400);
+    expect(videos.purgeTrashedVideos).not.toHaveBeenCalled();
+    videos.purgeTrashedVideos.mockResolvedValueOnce({ purgedIds: [7], failedIds: [] });
+    await auth(request(server).post('/api/video-library/trash/purge').send({ all: true, tenantId: 'other' })).expect(201);
+    expect(videos.purgeTrashedVideos).toHaveBeenCalledWith({ tenantId: 'tenant-1', username: 'alice', ids: undefined });
+  });
+
   it('列表把 groupId / cursorId / limit 透传成数字，租户来自 token', async () => {
     videos.list.mockResolvedValue([{ id: 7 }]);
     const res = await auth(
@@ -78,13 +110,60 @@ describe('VideoLibraryController (HTTP)', () => {
       ),
     ).expect(200);
     expect(res.body).toEqual({ videos: [{ id: 7 }] });
-    expect(videos.list).toHaveBeenCalledWith({
-      tenantId: 'tenant-1',
-      groupId: 3,
-      tag: '口播',
-      cursorId: 42,
-      limit: 24,
-    });
+    expect(videos.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 'tenant-1',
+        groupId: 3,
+        tag: '口播',
+        cursorId: 42,
+        limit: 24,
+      }),
+    );
+  });
+
+  it('跨页全选与列表共用筛选条件，非法拍摄日期 400', async () => {
+    videos.selectIds.mockResolvedValue([9, 8, 7]);
+    const res = await auth(
+      request(server).get('/api/video-library/videos/selection').query({
+        groupId: 'none',
+        tags: '门头,环境',
+        tagMatch: 'any',
+        excludeTags: '废片',
+        missingCategoryIds: 'store',
+        keyword: '月亮湾 夜景',
+        shotFrom: '2026-12-01',
+        orientation: 'portrait',
+        tenantId: 'other',
+      }),
+    ).expect(200);
+    expect(res.body).toEqual({ ids: [9, 8, 7], total: 3 });
+    expect(videos.selectIds).toHaveBeenCalledWith('tenant-1', expect.objectContaining({
+      groupId: 'none',
+      tags: ['门头', '环境'],
+      tagMatch: 'any',
+      excludeTags: ['废片'],
+      missingCategoryIds: ['store'],
+      keyword: '月亮湾 夜景',
+      shotFrom: '2026-12-01',
+      orientation: 'portrait',
+    }));
+    await auth(request(server).get('/api/video-library/videos/selection?shotTo=2026-02-31')).expect(400);
+  });
+
+  it('批量编辑校验分组归属与权限，不会被单条更新路由截走', async () => {
+    videos.updateBatch.mockResolvedValue({ updated: 2, failed: 0, noteSkipped: 0 });
+    groups.findById.mockResolvedValueOnce(null);
+    await auth(request(server).post('/api/video-library/videos/batch').send({ ids: [1, 2], groupId: 5 })).expect(400);
+    await auth(request(server).post('/api/video-library/videos/batch').send({ ids: [1, 2] })).expect(400);
+    expect(videos.updateBatch).not.toHaveBeenCalled();
+
+    await auth(request(server).post('/api/video-library/videos/batch').send({ ids: [1, 2], groupId: null, addTags: ['门头'] })).expect(201);
+    expect(videos.updateBatch).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId: 'tenant-1', userId: 'alice', ids: [1, 2], groupId: null, addTags: ['门头'],
+    }));
+    expect(videos.update).not.toHaveBeenCalled();
+    admin.getUserByToken.mockResolvedValueOnce({ username: 'alice', tenantId: 'tenant-1', role: 'unknown' });
+    await auth(request(server).post('/api/video-library/videos/batch').send({ ids: [1], addTags: ['门头'] })).expect(403);
   });
 
   it('分组列表带出 video_count', async () => {
@@ -213,5 +292,28 @@ describe('VideoLibraryController (HTTP)', () => {
       contentType: 'video/mp4',
       tenantId: 'tenant-1',
     });
+  });
+
+  it('分片会话只接受本租户视频目录下的对象键，缺片时 409', async () => {
+    oss.isVideoLibraryKey.mockReturnValueOnce(false);
+    await auth(
+      request(server).post('/api/video-library/oss/multipart/parts').send({ key: 'other/x.mp4', uploadId: 'UPLOAD1234' }),
+    ).expect(400);
+    expect(oss.isVideoLibraryKey).toHaveBeenCalledWith('other/x.mp4', 'tenant-1');
+    expect(oss.listMultipartParts).not.toHaveBeenCalled();
+
+    oss.isVideoLibraryKey.mockReturnValue(true);
+    oss.listMultipartParts.mockResolvedValueOnce(null);
+    const session = { key: 'k.mp4', uploadId: 'UPLOAD1234' };
+    const expired = await auth(request(server).post('/api/video-library/oss/multipart/parts').send(session)).expect(201);
+    expect(expired.body).toEqual({ expired: true, parts: [] });
+
+    oss.signPartUploadUrl.mockReturnValue('https://oss/part');
+    await auth(request(server).post('/api/video-library/oss/multipart/sign').send({ ...session, partNumbers: [0] })).expect(400);
+    const urls = await auth(request(server).post('/api/video-library/oss/multipart/sign').send({ ...session, partNumbers: [2] })).expect(201);
+    expect(urls.body).toEqual({ urls: [{ partNumber: 2, uploadUrl: 'https://oss/part' }] });
+
+    oss.completeMultipartUpload.mockResolvedValueOnce(null);
+    await auth(request(server).post('/api/video-library/oss/multipart/complete').send({ ...session, size: 8 })).expect(409);
   });
 });

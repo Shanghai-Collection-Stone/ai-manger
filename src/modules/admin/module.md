@@ -158,6 +158,8 @@
 ### casl/admin-permission.constants.ts
 
 租户 MCP 权限主体为 `TenantMcp`；`tenant_admin` 授 `manage TenantMcp`，操作员不授予，超管通过 `manage all` 管理。对应业务模块见 `../tenant-mcp/module.md`，租户范围由服务层强制限定。
+
+- `ADMIN_SUBJECTS.VideoLibrary` — 租户管理员和操作员可管理本租户视频回收站，超管通过 `manage all` 管理 | keywords: 视频库权限, 租户素材, video-library-policy, tenant-media
 后台权限主体注册中心(subject 根 key)与动作枚举定义，鉴权声明的 subject 必须逐字取自 `ADMIN_SUBJECTS`；包含小红书 AI 选题生成主体 `XhsTopic`、抖音真实工作台主体 `DouyinWorkbench`、运行参数主体 `PlatformSetting`、热点采集榜主体 `HotTopic`、平台节点主体 `SuperClaw`、短信验证码配置主体 `SmsSetting`(接口类型 / 短信专用 AccessKey / 签名 / 模板)与阿里云配置主体 `AliyunSetting`(OSS 对象存储与 OSS 专用 AccessKey)，后两者不在任何非超管角色目录中，仅超管可用。租户管理员与操作员均可管理各自租户用户边界内的抖音选题、分镜和直连调用；`HotTopic` 覆盖采集规则、榜单条目、归类标签与热点推荐：`tenant_admin` 授 `manage HotTopic`，`operator` 只授 `read HotTopic`(能看榜单、能调推荐，改不了采集规则)。引用知识主体 `Knowledge`(小红书与抖音母选题引用的知识条目，租户内共享)：`tenant_admin` 与 `operator` 都授 `manage Knowledge`，操作员建母选题时要能新建和维护知识。AI 图库主体 `Gallery`(图片、图库组、标签库、AI 素材与 ZIP 批量导入，数据按 token 用户与租户归属隔离)：`tenant_admin` 与 `operator` 都授 `manage Gallery`，与接入权限前的可用范围一致。
 - **关键词**: permission, subject, action, registry, root-key, casl
 - **类型导出**: `AdminAction`, `AdminSubject`; 常量 `ADMIN_ACTIONS`, `ADMIN_SUBJECTS`

@@ -1,12 +1,20 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { promises as fs } from 'fs';
 import { mkdirSync, existsSync } from 'fs';
 import { Collection, Db, ObjectId } from 'mongodb';
 import { randomUUID } from 'crypto';
-import { join, resolve, extname } from 'path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { EmbeddingService } from '../../shared/embedding/embedding.service.js';
 import { AdminService } from '../../admin/services/admin.service.js';
 import { OssStorageService } from '../../video-library/services/oss-storage.service.js';
+import { ACTIVE_MEDIA, MediaTrash } from '../../media-trash/media-trash.js';
+import { MediaTagDictionaryService } from '../../media-catalog/services/media-tag-dictionary.service.js';
+import {
+  MediaOperationService,
+  planMediaUndo,
+  type MediaOperationChange,
+} from '../../media-catalog/services/media-operation.service.js';
+import type { MediaFieldState } from '../../media-catalog/entities/media-operation.entity.js';
 import type {
   GalleryImageCreateInput,
   GalleryImageDocument,
@@ -15,6 +23,7 @@ import type {
   GallerySearchResult,
 } from '../entities/gallery-image.entity.js';
 import {
+  GALLERY_COVER_TAGS,
   GALLERY_MATERIAL_TAGS,
   GALLERY_VIDEO_FRAME_TAGS,
 } from '../gallery.constants.js';
@@ -32,17 +41,7 @@ import {
  */
 const PUBLIC_IMAGE_PROJECTION = { _id: 0, embedding: 0, ossKey: 0 } as const;
 
-/**
- * @description 图库中由系统写入的封面类标签。
- * @keyword-cn 系统封面标签, 图库标签
- * @keyword-en system-cover-tags, gallery-tags
- */
-export const GALLERY_COVER_TAGS = [
-  '封面',
-  '拼图封面',
-  '自动封面',
-  'canvas封面',
-] as const;
+export { GALLERY_COVER_TAGS } from '../gallery.constants.js';
 
 /**
  * @description 图库图片类型：all 全部，regular 普通图（不含拼图、封面和素材图），collage 拼图与封面，material 素材图（拼图、封面与 `GALLERY_MATERIAL_TAGS` 标记的 AI 生成与出片过程图）。
@@ -57,6 +56,28 @@ export type GalleryImageType = 'all' | 'regular' | 'collage' | 'material';
  * @keyword-en gallery-view, user-uploaded-images
  */
 export type GalleryView = 'library' | 'uploads';
+
+/**
+ * @description 图片列表与跨页全选共用的筛选条件，两处结果始终一致。
+ * @keyword-cn 图库筛选条件, 跨页全选条件
+ * @keyword-en gallery-filter, cross-page-selection-filter
+ */
+export interface GalleryImageFilter {
+  /** 分组 ID；`none` 表示未分组 */
+  groupId?: string | number;
+  tag?: string;
+  tags?: string[];
+  /** 多个标签的关系：全部满足（默认）或任意满足 */
+  tagMatch?: 'all' | 'any';
+  excludeTags?: string[];
+  /** 没有这些分类下任何标签的图片，多个分类需同时缺失 */
+  missingCategoryIds?: string[];
+  includeCollage?: boolean;
+  imageType?: GalleryImageType;
+  favoriteOnly?: boolean;
+  keyword?: string;
+  view?: GalleryView;
+}
 
 /** 不算普通图的系统标签：封面类标签加素材图标签 */
 const NON_REGULAR_TAGS: string[] = [
@@ -73,6 +94,7 @@ const materialTagSet = new Set<string>(GALLERY_MATERIAL_TAGS);
 @Injectable()
 export class GalleryService {
   private readonly images: Collection<GalleryImageDocument>;
+  private readonly trash: MediaTrash<GalleryImageDocument>;
   private readonly counters: Collection<{ _id: string; seq: number }>;
   private readonly VECTOR_INDEX_NAME = 'gallery_image_embedding_index';
   /** 精确封面标签枚举（系统写入的类型标记，非用户描述关键词） */
@@ -88,10 +110,24 @@ export class GalleryService {
     private readonly adminService: AdminService,
     private readonly tagLinks: GalleryTagLinkService,
     private readonly oss: OssStorageService,
+    @Optional() private readonly dictionary?: MediaTagDictionaryService,
+    @Optional() private readonly operations?: MediaOperationService,
   ) {
     this.images = db.collection<GalleryImageDocument>('gallery_images');
+    this.trash = new MediaTrash(this.images);
     this.counters = db.collection<{ _id: string; seq: number }>('counters');
+    this.operations?.registerRestorer('image', (tenantId, items) => this.restoreOperationItems(tenantId, items));
     void this.ensureIndexes();
+  }
+
+  /**
+   * @description 写入前按共用字典归一标签：套同义词，并对齐写法不同的已有标签。
+   * @keyword-cn 图片标签归一, 同义词
+   * @keyword-en canonical-image-tags, tag-alias
+   */
+  private async canonicalTags(tenantId: string | undefined, tags: unknown): Promise<string[]> {
+    const names = this.normalizeTags(tags);
+    return this.dictionary && names.length ? this.dictionary.canonicalize(tenantId, names) : names;
   }
 
   /**
@@ -234,6 +270,10 @@ export class GalleryService {
    */
   async ensureIndexes(): Promise<void> {
     await this.images.createIndex({ id: 1 }, { unique: true });
+    await this.images.createIndex({ tenantId: 1, trashedAt: 1, id: -1 });
+    await this.images.createIndex({ ossKey: 1 }, { sparse: true });
+    await this.images.createIndex({ tenantId: 1, fingerprint: 1 }, { sparse: true });
+    await this.images.createIndex({ absPath: 1 }, { sparse: true });
     await this.images.createIndex({ userId: 1 });
     await this.images.createIndex({ groupId: 1, createdAt: -1 });
     await this.images.createIndex({ isCollage: 1, updatedAt: -1 });
@@ -400,31 +440,25 @@ export class GalleryService {
    * @since 2026-02-04
    */
   private isSafePublicPath(p: string): boolean {
-    const raw = String(p || '').trim();
-    if (!raw) return false;
-    const root = resolve(join(process.cwd(), 'public'));
-    const norm = (s: string) => resolve(s).replace(/\\/g, '/').toLowerCase();
-    const rootNorm = norm(root);
-    const fileNorm = norm(raw);
-    return fileNorm === rootNorm || fileNorm.startsWith(`${rootNorm}/`);
+    const child = relative(resolve('public'), p);
+    return Boolean(child) && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
   }
 
   /**
-   * @description 在安全校验通过的前提下尝试删除文件（忽略不存在等错误）。
+   * @description 删除图库本地文件，已不存在视为完成，其余错误保留给回收站重试。
    * @param {string} [p] - 绝对路径。
-   * @returns {Promise<boolean>} 是否删除成功。
-   * @keyword gallery, delete, fs
+   * @keyword-cn 删除图片文件, 清理重试
+   * @keyword-en unlink-gallery-file, retry-cleanup
    * @since 2026-02-04
    */
-  private async unlinkIfSafe(p?: string): Promise<boolean> {
-    const s = typeof p === 'string' ? p.trim() : '';
-    if (!s) return false;
-    if (!this.isSafePublicPath(s)) return false;
+  private async unlinkIfSafe(path: string): Promise<void> {
+    if (!this.isSafePublicPath(path)) throw new Error('图片文件不在图库目录');
     try {
-      await fs.unlink(s);
-      return true;
-    } catch {
-      return false;
+      const folder = await fs.realpath(dirname(path));
+      if (!this.isSafePublicPath(join(folder, basename(path)))) throw new Error('图片目录不在图库路径内');
+      await fs.unlink(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
 
@@ -520,7 +554,16 @@ export class GalleryService {
       embeddings = inputs.map(() => []);
     }
 
-    const tagsByIndex = inputs.map((input) => this.normalizeTags(input.tags));
+    // 一批上传的标签通常相同，只归一一次
+    const canonical = new Map<string, Promise<string[]>>();
+    const tagsByIndex = await Promise.all(
+      inputs.map((input) => {
+        const key = JSON.stringify([input.tenantId ?? '', this.normalizeTags(input.tags)]);
+        const pending = canonical.get(key) ?? this.canonicalTags(input.tenantId, input.tags);
+        canonical.set(key, pending);
+        return pending;
+      }),
+    );
     const docs: GalleryImageDocument[] = inputs.map((input, idx) => {
       const w = Number.isFinite(Number(input.width))
         ? Math.floor(Number(input.width))
@@ -546,6 +589,7 @@ export class GalleryService {
         thumbUrl: input.thumbUrl,
         absPath: input.absPath,
         ...(input.ossKey ? { ossKey: input.ossKey } : {}),
+        ...(input.fingerprint ? { fingerprint: input.fingerprint } : {}),
         mimeType: input.mimeType,
         size: input.size,
         width: w,
@@ -621,73 +665,20 @@ export class GalleryService {
   async findAccessibleImages(
     userId: string | undefined,
     tenantId?: string,
-    options?: {
-      groupId?: string | number;
-      tag?: string;
+    options?: GalleryImageFilter & {
       cursorId?: number;
       limit?: number;
-      includeCollage?: boolean;
-      imageType?: GalleryImageType;
       sortOrder?: 'asc' | 'desc';
       sort?: 'newest' | 'oldest' | 'random' | 'favorite';
-      tags?: string[];
-      favoriteOnly?: boolean;
       offset?: number;
-      keyword?: string;
-      view?: GalleryView;
     },
   ): Promise<GalleryImageEntity[]> {
-    const {
-      groupId,
-      tag,
-      cursorId,
-      limit = 50,
-      includeCollage = true,
-      imageType,
-      sortOrder = 'desc',
-      sort,
-      tags,
-      favoriteOnly = false,
-      offset = 0,
-      keyword,
-      view,
-    } = options ?? {};
+    const { cursorId, limit = 50, sortOrder = 'desc', sort, offset = 0 } =
+      options ?? {};
     const resolvedSort = sort ?? (sortOrder === 'asc' ? 'oldest' : 'newest');
     const sortDirection = resolvedSort === 'oldest' ? 1 : -1;
     const scope = this.buildTenantFilter(userId, tenantId);
-    const scopeKey = this.scopeKeyOf(tenantId);
-    const clauses: Record<string, unknown>[] = [scope];
-    const normalizedTags = this.normalizeTags(tags);
-    const singleTag = tag ? this.normalizeTags([tag]) : [];
-    if (view) clauses.push(await this.buildGalleryViewFilter(scopeKey, view));
-    if (imageType && imageType !== 'all') {
-      clauses.push(
-        await this.buildImageTypeFilter(scopeKey, imageType, [
-          ...normalizedTags,
-          ...singleTag,
-        ]),
-      );
-    } else if (!includeCollage) {
-      clauses.push({ isCollage: { $ne: true } });
-    }
-    if (groupId !== undefined) clauses.push({ groupId });
-    if (normalizedTags.length > 0) {
-      clauses.push(await this.tagIdClause(scopeKey, 'all', normalizedTags));
-    }
-    if (tag) {
-      clauses.push(
-        singleTag.length > 0
-          ? await this.tagIdClause(scopeKey, 'all', singleTag)
-          : { id: { $in: [] } },
-      );
-    }
-    if (favoriteOnly) clauses.push({ favorite: true });
-    const normalizedKeyword = String(keyword ?? '')
-      .trim()
-      .slice(0, 64);
-    if (normalizedKeyword) {
-      clauses.push(this.buildKeywordClause(normalizedKeyword));
-    }
+    const clauses = await this.buildFilterClauses(userId, tenantId, options);
     if (
       (resolvedSort === 'newest' || resolvedSort === 'oldest') &&
       typeof cursorId === 'number' &&
@@ -725,6 +716,128 @@ export class GalleryService {
     return (await this.attachTags(rows)).map(
       (row) => this.toPublicImage(row) as GalleryImageEntity,
     );
+  }
+
+  /**
+   * @description 把筛选条件换算成查询子句，列表分页与跨页全选共用。
+   * @keyword-cn 图库筛选子句, 跨页全选
+   * @keyword-en gallery-filter-clauses, cross-page-selection
+   */
+  private async buildFilterClauses(
+    userId: string | undefined,
+    tenantId: string | undefined,
+    options: GalleryImageFilter = {},
+  ): Promise<Record<string, unknown>[]> {
+    const {
+      groupId,
+      tag,
+      tags,
+      tagMatch = 'all',
+      excludeTags,
+      missingCategoryIds,
+      includeCollage = true,
+      imageType,
+      favoriteOnly = false,
+      keyword,
+      view,
+    } = options;
+    const scopeKey = this.scopeKeyOf(tenantId);
+    const clauses: Record<string, unknown>[] = [
+      this.buildTenantFilter(userId, tenantId),
+    ];
+    const normalizedTags = this.normalizeTags(tags);
+    const singleTag = tag ? this.normalizeTags([tag]) : [];
+    if (view) clauses.push(await this.buildGalleryViewFilter(scopeKey, view));
+    if (imageType && imageType !== 'all') {
+      clauses.push(
+        await this.buildImageTypeFilter(scopeKey, imageType, [
+          ...normalizedTags,
+          ...singleTag,
+        ]),
+      );
+    } else if (!includeCollage) {
+      clauses.push({ isCollage: { $ne: true } });
+    }
+    if (groupId === 'none') clauses.push({ groupId: { $in: [null, ''] } });
+    else if (groupId !== undefined) clauses.push({ groupId });
+    if (normalizedTags.length > 0) {
+      clauses.push(
+        await this.tagIdClause(scopeKey, tagMatch, normalizedTags),
+      );
+    }
+    const excluded = this.normalizeTags(excludeTags);
+    if (excluded.length > 0) {
+      clauses.push(await this.tagIdClause(scopeKey, 'none', excluded));
+    }
+    for (const names of await this.categoryTagGroups(tenantId, missingCategoryIds)) {
+      clauses.push(await this.tagIdClause(scopeKey, 'none', names));
+    }
+    if (tag) {
+      clauses.push(
+        singleTag.length > 0
+          ? await this.tagIdClause(scopeKey, 'all', singleTag)
+          : { id: { $in: [] } },
+      );
+    }
+    if (favoriteOnly) clauses.push({ favorite: true });
+    const normalizedKeyword = String(keyword ?? '')
+      .trim()
+      .slice(0, 64);
+    if (normalizedKeyword) {
+      clauses.push(this.buildKeywordClause(normalizedKeyword));
+    }
+    return clauses;
+  }
+
+  /**
+   * @description 按分类 ID 取出各分类的标签；分类已删除或没有标签时忽略。
+   * @keyword-cn 分类标签读取, 缺少类别筛选
+   * @keyword-en category-tag-groups, missing-category-filter
+   */
+  private async categoryTagGroups(
+    tenantId: string | undefined,
+    categoryIds: string[] | undefined,
+  ): Promise<string[][]> {
+    if (!categoryIds?.length || !this.dictionary) return [];
+    const { categories } = await this.dictionary.read(tenantId);
+    return categories
+      .filter((category) => categoryIds.includes(category.id) && category.tags.length > 0)
+      .map((category) => category.tags);
+  }
+
+  /**
+   * @description 返回符合筛选条件的全部图片编号，用于跨分页全选；排序与分页参数不影响结果。
+   * @keyword-cn 跨页全选图片, 筛选结果编号
+   * @keyword-en select-all-image-ids, filtered-image-ids
+   */
+  async selectAccessibleImageIds(
+    userId: string | undefined,
+    tenantId: string | undefined,
+    filter: GalleryImageFilter,
+  ): Promise<number[]> {
+    return this.findImageIds({
+      $and: await this.buildFilterClauses(userId, tenantId, filter),
+    });
+  }
+
+  /**
+   * @description 按原文件指纹查找图库里已有的图片；没有指纹的旧图片查不出来，不按文件名猜。
+   * @keyword-cn 图片去重检查, 内容指纹
+   * @keyword-en find-duplicate-images, content-fingerprint
+   */
+  async findDuplicateImages(
+    userId: string | undefined,
+    tenantId: string | undefined,
+    fingerprints: string[],
+  ): Promise<Array<{ fingerprint: string; id: number; name: string }>> {
+    if (!fingerprints.length) return [];
+    const rows = await this.images
+      .find(
+        { $and: [...(await this.buildFilterClauses(userId, tenantId, {})), { fingerprint: { $in: fingerprints } }] },
+        { projection: { _id: 0, id: 1, originalName: 1, fingerprint: 1 } },
+      )
+      .toArray();
+    return rows.map((row) => ({ fingerprint: row.fingerprint as string, id: row.id, name: row.originalName }));
   }
 
   /**
@@ -807,7 +920,7 @@ export class GalleryService {
       this.images.countDocuments(filter),
       this.images.countDocuments({ $and: [filter, materialFilter] }),
       this.images.countDocuments({ $and: [filter, { favorite: true }] }),
-      this.tagLinks.countDistinctTags(scopeKey),
+      this.listTrashedImageIds(tenantId).then((ids) => this.tagLinks.countDistinctTags(scopeKey, ids)),
       uploadsFilter
         ? this.images.countDocuments({ $and: [scope, uploadsFilter] })
         : undefined,
@@ -857,7 +970,7 @@ export class GalleryService {
       if (input.favorite) set.favoritedAt = new Date();
       else unset.favoritedAt = '';
     }
-    const add = this.normalizeTags(input.addTags);
+    const add = await this.canonicalTags(input.tenantId, input.addTags);
     const remove = new Set(this.normalizeTags(input.removeTags));
     if (add.length > 0 || remove.size > 0) {
       const [withTags] = await this.attachTags([current]);
@@ -901,7 +1014,10 @@ export class GalleryService {
     aiFaceProtected?: boolean;
     addTags?: string[];
     removeTags?: string[];
-  }): Promise<{ updated: number }> {
+    /** 移入的分组；null 表示移出分组 */
+    groupId?: string | number | null;
+    operationId?: string;
+  }): Promise<{ updated: number; failed: number; operationId?: string }> {
     const ids = Array.from(
       new Set(
         input.ids
@@ -910,7 +1026,8 @@ export class GalleryService {
           .map((id) => Math.floor(id)),
       ),
     ).slice(0, 500);
-    if (ids.length === 0) return { updated: 0 };
+    if (ids.length === 0) return { updated: 0, failed: 0 };
+    const operationId = this.operations?.resolveId(input.operationId);
     const rows = await this.images
       .find(
         {
@@ -922,24 +1039,34 @@ export class GalleryService {
         { projection: { embedding: 0 } },
       )
       .toArray();
-    const add = this.normalizeTags(input.addTags);
+    const add = await this.canonicalTags(input.tenantId, input.addTags);
     const remove = new Set(this.normalizeTags(input.removeTags));
+    const changes = new Map<number, MediaOperationChange>(
+      rows.map((row) => [row.id, { mediaId: row.id, before: {}, after: {} }]),
+    );
     if (add.length > 0 || remove.size > 0) {
-      const withTags = await this.attachTags(rows);
-      await this.writeImageTags(
-        withTags.map((row) => ({
-          id: row.id,
-          tenantId: row.tenantId,
-          tags: Array.from(
-            new Set([...row.tags.filter((tag) => !remove.has(tag)), ...add]),
-          ),
-        })),
-      );
+      const withTags = (await this.attachTags(rows)).map((row) => ({
+        id: row.id,
+        tenantId: row.tenantId,
+        before: row.tags,
+        tags: Array.from(
+          new Set([...row.tags.filter((tag) => !remove.has(tag)), ...add]),
+        ),
+      }));
+      await this.writeImageTags(withTags);
+      for (const row of withTags) {
+        const change = changes.get(row.id);
+        if (!change) continue;
+        change.before.tags = row.before;
+        change.after.tags = row.tags;
+      }
     }
     const now = new Date();
     const operations = rows.map((row) => {
       const set: Record<string, unknown> = { updatedAt: now };
       const unset: Record<string, ''> = {};
+      if (input.groupId === null) unset.groupId = '';
+      else if (input.groupId !== undefined) set.groupId = input.groupId;
       if (typeof input.note === 'string') {
         set.note =
           input.noteMode === 'append'
@@ -954,13 +1081,254 @@ export class GalleryService {
         if (input.favorite) set.favoritedAt = now;
         else unset.favoritedAt = '';
       }
+      this.trackChange(changes.get(row.id), row, set, unset);
       const update: Record<string, unknown> = { $set: set };
       if (Object.keys(unset).length > 0) update.$unset = unset;
       return { updateOne: { filter: { _id: row._id }, update } };
     });
-    if (operations.length === 0) return { updated: 0 };
-    await this.images.bulkWrite(operations, { ordered: false });
-    return { updated: operations.length };
+    if (operations.length > 0) {
+      await this.images.bulkWrite(operations, { ordered: false });
+    }
+    const result = { updated: operations.length, failed: ids.length - operations.length };
+    await this.operations?.record({
+      operationId,
+      tenantId: input.tenantId,
+      userId: input.userId,
+      kind: 'edit',
+      media: 'image',
+      title: this.describeBatchEdit(input, add, Array.from(remove)),
+      changes: { image: Array.from(changes.values()) },
+      succeeded: result.updated,
+      failed: result.failed,
+    });
+    return { ...result, ...(operationId ? { operationId } : {}) };
+  }
+
+  /**
+   * @description 把本次写入的备注、收藏、人脸保护与分组记入撤销快照。
+   * @keyword-cn 记录字段变化, 撤销快照
+   * @keyword-en track-field-change, undo-snapshot
+   */
+  private trackChange(
+    change: MediaOperationChange | undefined,
+    row: Pick<GalleryImageDocument, 'note' | 'favorite' | 'aiFaceProtected' | 'groupId'>,
+    set: Record<string, unknown>,
+    unset: Record<string, ''>,
+  ): void {
+    if (!change) return;
+    if ('note' in set) {
+      change.before.note = row.note ?? '';
+      change.after.note = String(set.note);
+    }
+    if ('favorite' in set) {
+      change.before.favorite = row.favorite === true;
+      change.after.favorite = set.favorite === true;
+    }
+    if ('aiFaceProtected' in set) {
+      change.before.aiFaceProtected = row.aiFaceProtected === true;
+      change.after.aiFaceProtected = set.aiFaceProtected === true;
+    }
+    if ('groupId' in set || 'groupId' in unset) {
+      change.before.groupId = row.groupId ?? null;
+      change.after.groupId = (set.groupId as string | number | undefined) ?? null;
+    }
+  }
+
+  /**
+   * @description 用一句话概括批量编辑内容，显示在操作记录里。
+   * @keyword-cn 批量编辑摘要, 操作记录标题
+   * @keyword-en describe-batch-edit, operation-title
+   */
+  private describeBatchEdit(
+    input: { note?: string; noteMode?: 'replace' | 'append'; favorite?: boolean; aiFaceProtected?: boolean; groupId?: string | number | null },
+    add: string[],
+    remove: string[],
+  ): string {
+    const parts: string[] = [];
+    if (add.length) parts.push(`加标签 ${add.join('、')}`);
+    if (remove.length) parts.push(`去标签 ${remove.join('、')}`);
+    if (input.note !== undefined) parts.push(input.noteMode === 'append' ? '追加备注' : '替换备注');
+    if (input.favorite !== undefined) parts.push(input.favorite ? '收藏' : '取消收藏');
+    if (input.aiFaceProtected !== undefined) parts.push(input.aiFaceProtected ? '标记保护' : '取消保护');
+    if (input.groupId !== undefined) parts.push(input.groupId === null ? '移出分组' : '移入分组');
+    return parts.join('；') || '批量编辑';
+  }
+
+  /**
+   * @description 撤销图片操作：移入回收站的恢复，字段改动按快照还原；之后又被改过的字段不覆盖，这张图计为未恢复。
+   * @keyword-cn 撤销图片操作, 不覆盖新修改
+   * @keyword-en restore-image-operation, keep-newer-edits
+   */
+  private async restoreOperationItems(
+    tenantId: string | undefined,
+    items: MediaOperationChange[],
+  ): Promise<number[]> {
+    const restored = new Set<number>();
+    const trashed = items.filter((item) => item.after.trashed);
+    if (trashed.length) {
+      const ids = trashed.map((item) => item.mediaId);
+      await this.restoreTrashedImages(tenantId, ids);
+      const active = await this.findImageIds({
+        ...this.buildTenantFilter(undefined, tenantId),
+        id: { $in: ids },
+      });
+      active.forEach((id) => restored.add(id));
+    }
+    const edited = items.filter((item) => !item.after.trashed);
+    if (!edited.length) return Array.from(restored);
+    const rows = await this.attachTags(
+      await this.images
+        .find(
+          {
+            ...this.buildTenantFilter(undefined, tenantId, true),
+            id: { $in: edited.map((item) => item.mediaId) },
+          },
+          { projection: { embedding: 0 } },
+        )
+        .toArray(),
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const tagWrites: Array<{ id: number; tenantId?: string; tags: string[] }> = [];
+    const updates: Array<{ updateOne: { filter: { _id: ObjectId }; update: Record<string, unknown> } }> = [];
+    const now = new Date();
+    for (const item of edited) {
+      const row = byId.get(item.mediaId);
+      if (!row) continue;
+      const current: MediaFieldState = {
+        tags: row.tags,
+        note: row.note ?? '',
+        groupId: row.groupId ?? null,
+        favorite: row.favorite === true,
+        aiFaceProtected: row.aiFaceProtected === true,
+      };
+      const { patch, conflict } = planMediaUndo(current, item);
+      if (patch.tags) tagWrites.push({ id: row.id, tenantId: row.tenantId, tags: patch.tags });
+      const set: Record<string, unknown> = { updatedAt: now };
+      const unset: Record<string, ''> = {};
+      if ('note' in patch) set.note = patch.note ?? '';
+      if ('aiFaceProtected' in patch) set.aiFaceProtected = patch.aiFaceProtected === true;
+      if ('favorite' in patch) {
+        set.favorite = patch.favorite === true;
+        if (patch.favorite) set.favoritedAt = now;
+        else unset.favoritedAt = '';
+      }
+      if ('groupId' in patch) {
+        if (patch.groupId === null || patch.groupId === undefined) unset.groupId = '';
+        else set.groupId = patch.groupId;
+      }
+      updates.push({
+        updateOne: {
+          filter: { _id: row._id },
+          update: { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        },
+      });
+      if (!conflict) restored.add(row.id);
+    }
+    await this.writeImageTags(tagWrites);
+    if (updates.length) await this.images.bulkWrite(updates as never, { ordered: false });
+    return Array.from(restored);
+  }
+
+  /**
+   * @description 统计带有任一给定标签的图片数，分开给出正常图片与回收站图片，用于合并前预览。
+   * @keyword-cn 合并影响预览, 标签图片计数
+   * @keyword-en merge-impact-preview, tagged-image-count
+   */
+  async countTaggedImages(
+    tenantId: string | undefined,
+    tags: string[],
+  ): Promise<{ active: number; trashed: number }> {
+    const clause = await this.tagIdClause(this.scopeKeyOf(tenantId), 'any', tags);
+    const [active, all] = await Promise.all([
+      this.images.countDocuments({ $and: [this.buildTenantFilter(undefined, tenantId), clause] }),
+      this.images.countDocuments({ $and: [this.buildTenantFilter(undefined, tenantId, true), clause] }),
+    ]);
+    return { active, trashed: all - active };
+  }
+
+  /**
+   * @description 把图片上的来源标签换成目标标签，可把原标签名追加到备注；回收站里的图片一并处理，恢复后不会带回旧标签。
+   *   备注追加后会超过 500 字的图片保留原备注并计数，不截断已有内容。
+   * @keyword-cn 图片标签替换, 原标签写入备注
+   * @keyword-en replace-image-tags, source-tag-to-note
+   */
+  async replaceTags(input: {
+    tenantId?: string;
+    sources: string[];
+    target: string;
+    appendToNote?: boolean;
+  }): Promise<{ changes: MediaOperationChange[]; trashed: number; noteSkipped: number }> {
+    const sources = new Set(input.sources);
+    const ids = (
+      await this.tagLinks.imageIdsWithAnyTag(this.scopeKeyOf(input.tenantId), input.sources)
+    ).sort((a, b) => a - b);
+    const changes: MediaOperationChange[] = [];
+    let trashed = 0;
+    let noteSkipped = 0;
+    for (let start = 0; start < ids.length; start += 500) {
+      const rows = await this.attachTags(
+        await this.images
+          .find(
+            {
+              ...this.buildTenantFilter(undefined, input.tenantId, true),
+              id: { $in: ids.slice(start, start + 500) },
+            },
+            { projection: { embedding: 0 } },
+          )
+          .toArray(),
+      );
+      const now = new Date();
+      const batch = rows.flatMap((row) => {
+        const matched = row.tags.filter((tag) => sources.has(tag));
+        if (!matched.length) return [];
+        const tags = Array.from(
+          new Set(row.tags.map((tag) => (sources.has(tag) ? input.target : tag))),
+        );
+        const change: MediaOperationChange = {
+          mediaId: row.id,
+          before: { tags: row.tags },
+          after: { tags },
+        };
+        const set: Record<string, unknown> = { updatedAt: now };
+        if (input.appendToNote) {
+          const note = this.mergeNoteLines(row.note, matched.join('\n'));
+          if (note.length > 500) noteSkipped += 1;
+          else if (note !== (row.note ?? '')) {
+            set.note = note;
+            change.before.note = row.note ?? '';
+            change.after.note = note;
+          }
+        }
+        if (row.trashedAt) trashed += 1;
+        return [{ row, tags, change, set }];
+      });
+      if (!batch.length) continue;
+      await this.writeImageTags(
+        batch.map(({ row, tags }) => ({ id: row.id, tenantId: row.tenantId, tags })),
+      );
+      await this.images.bulkWrite(
+        batch.map(({ row, set }) => ({
+          updateOne: { filter: { _id: row._id }, update: { $set: set } },
+        })),
+        { ordered: false },
+      );
+      changes.push(...batch.map(({ change }) => change));
+    }
+    return { changes, trashed, noteSkipped };
+  }
+
+  /**
+   * @description 用户上传的原图编号，用来区分标签下的原图与生成素材。
+   * @keyword-cn 原图编号, 上传图片范围
+   * @keyword-en original-image-ids, uploaded-range
+   */
+  async listOriginalImageIds(tenantId?: string): Promise<number[]> {
+    return this.findImageIds({
+      $and: [
+        this.buildTenantFilter(undefined, tenantId),
+        await this.buildGalleryViewFilter(this.scopeKeyOf(tenantId), 'uploads'),
+      ],
+    });
   }
 
   /**
@@ -969,6 +1337,15 @@ export class GalleryService {
    * @keyword-en append-note, text-deduplication
    */
   private appendNoteLines(current: unknown, incoming: unknown): string {
+    return this.mergeNoteLines(current, incoming).slice(0, 500);
+  }
+
+  /**
+   * @description 按行合并备注并去掉重复行，不限制长度。
+   * @keyword-cn 备注按行合并, 去重
+   * @keyword-en merge-note-lines, deduplicate-lines
+   */
+  private mergeNoteLines(current: unknown, incoming: unknown): string {
     const lines = String(current ?? '')
       .split(/\r?\n/g)
       .map((line) => line.trim())
@@ -981,7 +1358,7 @@ export class GalleryService {
         lines.push(text);
       }
     }
-    return lines.join('\n').slice(0, 500);
+    return lines.join('\n');
   }
 
   /**
@@ -1183,9 +1560,10 @@ export class GalleryService {
   private buildTenantFilter(
     userId: string | undefined,
     tenantId?: string,
+    includeTrash = false,
   ): Record<string, unknown> {
     const currentTenantId = tenantId?.trim();
-    const base: Record<string, unknown> = {};
+    const base = includeTrash ? {} : ACTIVE_MEDIA;
     // if (userId) base.userId = userId;
     // 无 tenantId 时（母平台）：返回 tenantId 为空/null/不存在的母平台数据
     if (!currentTenantId) {
@@ -1326,6 +1704,7 @@ export class GalleryService {
   ): Promise<string[]> {
     const names = await this.tagLinks.listTagNames({
       scopeKey: this.scopeKeyOf(tenantId),
+      excludeImageIds: await this.listTrashedImageIds(tenantId),
     });
     return this.sortTagNames(names, limit);
   }
@@ -1364,7 +1743,7 @@ export class GalleryService {
     cursorId?: number,
     limit = 50,
   ): Promise<GalleryImageEntity[]> {
-    const clauses: Record<string, unknown>[] = [];
+    const clauses: Record<string, unknown>[] = [ACTIVE_MEDIA];
     if (userId) clauses.push({ userId });
     if (
       groupId !== undefined &&
@@ -1414,9 +1793,11 @@ export class GalleryService {
   async listDistinctTags(userId?: string, limit = 500): Promise<string[]> {
     const names = userId
       ? await this.tagLinks.listTagNames({
-          imageIds: await this.findImageIds({ userId }),
+          imageIds: await this.findImageIds({ userId, ...ACTIVE_MEDIA }),
         })
-      : await this.tagLinks.listTagNames({});
+      : await this.tagLinks.listTagNames({
+          excludeImageIds: await this.findImageIds({ trashedAt: { $exists: true } }),
+        });
     return this.sortTagNames(names, limit);
   }
 
@@ -1446,9 +1827,11 @@ export class GalleryService {
     }
     const names =
       Object.keys(filter).length === 0
-        ? await this.tagLinks.listTagNames({})
+        ? await this.tagLinks.listTagNames({
+            excludeImageIds: await this.findImageIds({ trashedAt: { $exists: true } }),
+          })
         : await this.tagLinks.listTagNames({
-            imageIds: await this.findImageIds(filter),
+            imageIds: await this.findImageIds({ ...filter, ...ACTIVE_MEDIA }),
           });
     return this.sortTagNames(names, limit);
   }
@@ -1570,9 +1953,11 @@ export class GalleryService {
     const tenantFilter = this.buildTenantFilter(input.userId, input.tenantId);
     const scopeKey = this.scopeKeyOf(input.tenantId);
     const lim = Math.max(1, Math.min(50, Math.floor(input.limit ?? 12)));
-    const usedIds = await this.findImageIds({
-      $and: [tenantFilter, { isUsed: true }],
-    });
+    const [used, trashed] = await Promise.all([
+      this.findImageIds({ $and: [tenantFilter, { isUsed: true }] }),
+      this.listTrashedImageIds(input.tenantId),
+    ]);
+    const usedIds = [...used, ...trashed];
     if (!input.imageType || input.imageType === 'all') {
       return this.tagLinks.countImagesPerTag({
         scopeKey,
@@ -1593,10 +1978,10 @@ export class GalleryService {
         limit: lim,
       });
     }
-    const used = new Set(usedIds);
+    const unavailable = new Set(usedIds);
     return this.tagLinks.countImagesPerTag({
       scopeKey,
-      onlyImageIds: [...collageIds, ...taggedIds].filter((id) => !used.has(id)),
+      onlyImageIds: [...collageIds, ...taggedIds].filter((id) => !unavailable.has(id)),
       limit: lim,
     });
   }
@@ -1717,7 +2102,7 @@ export class GalleryService {
       .filter((x) => Number.isFinite(x));
     if (ids.length === 0) return { matched: 0, modified: 0 };
 
-    const add = this.normalizeTags(input?.addTags);
+    const add = await this.canonicalTags(input.tenantId, input?.addTags);
     const remove = new Set(this.normalizeTags(input?.removeTags));
     if (add.length === 0 && remove.size === 0)
       return { matched: 0, modified: 0 };
@@ -1753,7 +2138,7 @@ export class GalleryService {
   }
 
   /**
-   * @description 删除当前租户可见的单张图片记录、清理 OSS 对象及安全范围内的本地文件。
+   * @description 将当前租户可见的图片移入回收站，保留标签、原图和缩略图。
    * @param {{ userId?: string; tenantId?: string; id: number }} input - 删除输入。
    * @returns {Promise<{ ok: boolean }>} 删除结果。
    * @throws {Error} 当MongoDB查询或删除失败时抛出。
@@ -1770,43 +2155,12 @@ export class GalleryService {
     const id = Number(input?.id);
     if (!Number.isFinite(id)) return { ok: false };
 
-    const filter = {
-      $and: [this.buildTenantFilter(input.userId, input.tenantId), { id }],
-    };
-    const doc = await this.images.findOne(filter);
-    if (!doc) return { ok: false };
-
-    const del = await this.images.deleteOne({ _id: doc._id });
-    if (!del.deletedCount) return { ok: false };
-    await Promise.all([
-      this.tagLinks.removeImages([doc.id]),
-      doc.ossKey ? this.deleteOssImageObject(doc.ossKey) : undefined,
-    ]);
-
-    const absPath = typeof doc.absPath === 'string' ? doc.absPath : '';
-    const thumbFile =
-      typeof doc.thumbFileName === 'string' ? doc.thumbFileName : '';
-    const thumbPath = thumbFile
-      ? join(process.cwd(), 'public', 'uploads_thumbs', thumbFile)
-      : typeof doc.thumbUrl === 'string' &&
-          doc.thumbUrl.includes('/uploads_thumbs/')
-        ? join(
-            process.cwd(),
-            'public',
-            'uploads_thumbs',
-            doc.thumbUrl.split('/').pop() || '',
-          )
-        : '';
-
-    await Promise.allSettled([
-      this.unlinkIfSafe(absPath),
-      this.unlinkIfSafe(thumbPath),
-    ]);
-    return { ok: true };
+    const result = await this.deleteManyImages({ ...input, ids: [id] });
+    return { ok: result.deleted > 0 };
   }
 
   /**
-   * @description 批量删除图片记录及其 OSS 对象或本地文件，逐条复用单删逻辑。
+   * @description 批量将图片移入回收站并返回实际成功的编号。
    * @param {{ userId?: string; tenantId?: string; ids: number[] }} input - 批量删除输入（token 用户与租户 + 图片自增 id 列表）。
    * @returns {Promise<{ deleted: number; failed: number; deletedIds: number[] }>} 成功/失败统计与已删除 id。
    * @keyword gallery, image, delete, batch
@@ -1817,7 +2171,8 @@ export class GalleryService {
     userId?: string;
     tenantId?: string;
     ids: number[];
-  }): Promise<{ deleted: number; failed: number; deletedIds: number[] }> {
+    operationId?: unknown;
+  }): Promise<{ deleted: number; failed: number; deletedIds: number[]; operationId?: string }> {
     const { userId, tenantId } = input;
     const ids = Array.from(
       new Set(
@@ -1827,17 +2182,68 @@ export class GalleryService {
           .map((x) => Math.floor(x)),
       ),
     );
-    if (ids.length === 0) {
-      return { deleted: 0, failed: 0, deletedIds: [] };
+    const operationId = this.operations?.resolveId(input.operationId);
+    const deletedIds = await this.trash.move(this.buildTenantFilter(userId, tenantId, true), ids);
+    await this.operations?.record({
+      operationId,
+      tenantId,
+      userId,
+      kind: 'trash',
+      media: 'image',
+      title: '移入回收站',
+      changes: { image: deletedIds.map((mediaId) => ({ mediaId, before: { trashed: false }, after: { trashed: true } })) },
+      succeeded: deletedIds.length,
+      failed: ids.length - deletedIds.length,
+    });
+    return { deleted: deletedIds.length, failed: ids.length - deletedIds.length, deletedIds, ...(operationId ? { operationId } : {}) };
+  }
+
+  /** @description 分页展示当前租户的回收站图片并回填标签。 @keyword-cn 图库回收站, 图片分页 @keyword-en gallery-trash, trash-image-page */
+  async listTrashedImages(tenantId?: string, page?: { cursorId?: number; limit?: number; offset?: number }) {
+    const scope = this.buildTenantFilter(undefined, tenantId, true);
+    const [rows, total] = await Promise.all([this.trash.list(scope, page), this.trash.count(scope)]);
+    return { items: (await this.attachTags(rows)).map((row) => this.toPublicImage(row)), total };
+  }
+
+  /** @description 读取租户回收站图片编号，过滤保留在关联表中的标签和统计。 @keyword-cn 回收站图片编号, 标签过滤 @keyword-en trashed-image-ids, filter-image-tags */
+  listTrashedImageIds(tenantId?: string): Promise<number[]> {
+    return this.findImageIds({ ...this.buildTenantFilter(undefined, tenantId, true), trashedAt: { $exists: true } });
+  }
+
+  /** @description 恢复图片的原有记录、分组和标签。 @keyword-cn 恢复图片, 回收站恢复 @keyword-en restore-images, trash-restore */
+  restoreTrashedImages(tenantId: string | undefined, ids: number[]) {
+    return this.trash.restore(this.buildTenantFilter(undefined, tenantId, true), ids);
+  }
+
+  /** @description 彻底清除指定图片或清空回收站。 @keyword-cn 彻底清除图片, 清空回收站 @keyword-en purge-images, empty-gallery-trash */
+  purgeTrashedImages(tenantId: string | undefined, ids?: number[]) {
+    return this.trash.purge(this.buildTenantFilter(undefined, tenantId, true), ids, (row) => this.cleanupTrashedImage(row));
+  }
+
+  /** @description 按实际存储键或路径保护共享原图和缩略图，清理成功后删除该记录的标签关联。 @keyword-cn 图片物理清理, 共享文件保护 @keyword-en cleanup-image-files, protect-shared-files */
+  private async cleanupTrashedImage(row: GalleryImageDocument): Promise<void> {
+    const otherImages = { id: { $ne: row.id }, purgeStartedAt: { $exists: false } };
+    if (row.ossKey && !await this.images.findOne({ ...otherImages, ossKey: row.ossKey }, { projection: { _id: 1 } })) {
+      const { failed } = await this.oss.deleteObjects([row.ossKey]);
+      if (failed.length) throw new Error('原图存储清理失败');
     }
-    const deletedIds: number[] = [];
-    let failed = 0;
-    for (const id of ids) {
-      const res = await this.deleteImage({ userId, tenantId, id });
-      if (res.ok) deletedIds.push(id);
-      else failed++;
+
+    const thumbnail = row.thumbFileName || row.thumbUrl?.match(/^\/static\/uploads_thumbs\/([^/]+)$/)?.[1];
+    const original = row.absPath || (row.url === `/static/uploads/${row.fileName}` ? resolve('public', 'uploads', row.fileName) : undefined);
+    if (original) {
+      const references = [{ absPath: original }, ...(row.url ? [{ url: row.url }] : [])];
+      if (!await this.images.findOne({ ...otherImages, $or: references }, { projection: { _id: 1 } })) {
+        await this.unlinkIfSafe(original);
+      }
     }
-    return { deleted: deletedIds.length, failed, deletedIds };
+    if (thumbnail) {
+      const references = [{ thumbFileName: thumbnail }, { thumbUrl: `/static/uploads_thumbs/${thumbnail}` }];
+      if (!await this.images.findOne({ ...otherImages, $or: references }, { projection: { _id: 1 } })) {
+        if (thumbnail !== basename(thumbnail)) throw new Error('缩略图文件名无效');
+        await this.unlinkIfSafe(resolve('public', 'uploads_thumbs', thumbnail));
+      }
+    }
+    await this.tagLinks.removeImages([row.id]);
   }
 
   /**
@@ -1954,7 +2360,7 @@ export class GalleryService {
       );
     }
     try {
-      const filter = this.buildTenantFilter(userId, tenantId);
+      const filter = this.buildTenantFilter(userId, tenantId, true);
       const pipe: Record<string, unknown>[] = [
         {
           $vectorSearch: {
@@ -1967,6 +2373,7 @@ export class GalleryService {
           },
         },
         { $addFields: { score: { $meta: 'vectorSearchScore' } } },
+        { $match: ACTIVE_MEDIA },
         { $project: PUBLIC_IMAGE_PROJECTION },
       ];
       const rows = await this.attachTags(

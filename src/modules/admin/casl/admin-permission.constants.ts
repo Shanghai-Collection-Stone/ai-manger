@@ -78,6 +78,8 @@ export const ADMIN_SUBJECTS = {
   OpsReport: 'OpsReport',
   /** AI 图库(图片、图库组、标签库、AI 素材与 ZIP 批量导入)，租户内按用户归属 */
   Gallery: 'Gallery',
+  /** @description 租户视频库及回收站。 @keyword-cn 视频库权限, 租户素材 @keyword-en video-library-policy, tenant-media */
+  VideoLibrary: 'VideoLibrary',
   /** 通配全部主体 */
   All: 'all',
 } as const;

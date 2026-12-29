@@ -40,11 +40,14 @@
 | `douyin.script.edit` | editing-habit | 界面或 AI 改脚本（合并） | 标题、脚本、探店台词、分镜口播的前后快照，来源候选 |
 | `douyin.video.saved` | video-pairing | 选题绑上新成片（任何出片方式） | 成片 ID、上一条成片、脚本快照、门店、风格、来源候选 |
 | `douyin.topic.delete` | video-pairing | 删除抖音选题前 | 标题、连带删除的脚本 ID |
-| `video.delete` | video-pairing | 删除带脚本的成片 | 成片名、所属脚本 |
+| `video.delete` | video-pairing | 从回收站彻底清除带脚本的成片 | 成片名、所属脚本 |
 | `xhs.article.publish` | publish | 文章库发布状态变化 | 前后状态、来源选题 |
-| `xhs.article.delete` | publish | 删除文章库文章 | 标题、发布状态 |
+| `xhs.article.delete` | publish | 删除文章库文章或移入回收站 | 标题、发布状态 |
+| `xhs.article.restore` | publish | 从回收站恢复文章 | 标题、发布状态 |
 | `douyin.work.save` | publish | 成片存入抖音发布库 | 作品、脚本、成片、标题文案标签 |
 | `douyin.work.publish` | publish | 抖音作品发布成功 | 作品、脚本、抖音作品 ID |
+| `douyin.work.delete` | publish | 抖音作品移入回收站 | 作品、标题、发布状态 |
+| `douyin.work.restore` | publish | 从回收站恢复抖音作品 | 作品、标题、发布状态 |
 
 渠道 `channel`：`web`（网页 / 桌面端界面）、`mcp`（AI 通过 MCP 或抖音工作台 Agent）、`system`（发布回执、出片回写）。
 
@@ -98,7 +101,7 @@
 ### 测试
 - `services/behavior-event.service.spec.ts`：用户名换算、租户开关、编辑合并与超时另开、统计 / 列表 / 清空、写库失败不抛出、
   历史记录（按键去重、`_id` 按当时时间、开始记录时间与实时对象不算历史、清空记号）。
-- `behavior-hooks.spec.ts`：文章库入库 / 发布 / 删除、视频库删带脚本的成片、小红书改文章快照。
+- `behavior-hooks.spec.ts`：文章库入库 / 发布 / 删除、视频库永久清除带脚本的成片、小红书改文章快照。
 - 抖音侧见 `douyin-workbench/services/douyin-generation-job.service.spec.ts`（挑选 / 放弃）与
   `douyin-workbench-repository.behavior.spec.ts`（改脚本、脚本 ↔ 成片配对与视频库回写、删除选题）。
 - 接口见 `netdisk/controller/drive.controller.spec.ts`「行为数据」用例。

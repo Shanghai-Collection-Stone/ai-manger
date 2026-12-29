@@ -23,6 +23,7 @@ import {
 } from '../team-memory.constants.js';
 import { MemoryDataService, parseDataRef } from './memory-data.service.js';
 import { buildWorkNote, type WorkNoteInput } from './memory-notes.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 type Row = Document;
 
@@ -70,6 +71,8 @@ export function workRefsOfEvent(
     case 'douyin.video.saved':
     case 'douyin.work.save':
     case 'douyin.work.publish':
+    case 'douyin.work.delete':
+    case 'douyin.work.restore':
       return positive(data.topicId)
         ? [`douyin-topic/${Number(data.topicId)}`]
         : [];
@@ -83,6 +86,7 @@ export function workRefsOfEvent(
     case 'xhs.article.save':
     case 'xhs.article.publish':
     case 'xhs.article.delete':
+    case 'xhs.article.restore':
       if (positive(data.topicId)) return [`xhs-topic/${Number(data.topicId)}`];
       return positive(data.articleId)
         ? [`article/${Number(data.articleId)}`]
@@ -465,7 +469,7 @@ export class WorkNoteService {
     const [video, { work }] = await Promise.all([
       videoId
         ? this.videos.findOne(
-            { ...businessTenantFilter(tenantId), id: videoId },
+            { ...businessTenantFilter(tenantId), ...ACTIVE_MEDIA, id: videoId },
             { projection: { name: 1, durationMs: 1 } },
           )
         : null,
@@ -580,6 +584,7 @@ export class WorkNoteService {
   ): Promise<WorkSnapshot | null> {
     const article = await this.articles.findOne({
       ...businessTenantFilter(tenantId),
+      ...ACTIVE_MEDIA,
       id,
     });
     if (!article) return null;

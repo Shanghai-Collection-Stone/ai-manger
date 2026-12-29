@@ -82,7 +82,7 @@ describe('文章库 / 视频库行为埋点', () => {
     );
   });
 
-  it('删视频只记带脚本的成片，普通素材不记', async () => {
+  it('视频彻底清除只记带脚本的成片，移入回收站和普通素材不记', async () => {
     const db = new MemoryDb();
     for (const [id, topicId] of [
       [1, 5],
@@ -100,10 +100,12 @@ describe('文章库 / 视频库行为埋点', () => {
     const behavior = { record: jest.fn() };
     const videos = new VideoLibraryService(
       db as never,
-      { deleteObjects: () => Promise.resolve({ failed: [] }) } as never,
+      { isVideoLibraryKey: () => true, deleteObjects: () => Promise.resolve({ failed: [] }) } as never,
       behavior as never,
     );
     await videos.remove({ ids: [1, 2], tenantId: 't1', username: 'zhang' });
+    expect(behavior.record).not.toHaveBeenCalled();
+    await expect(videos.purgeTrashedVideos({ tenantId: 't1', username: 'zhang' })).resolves.toEqual({ purgedIds: [2, 1], failedIds: [] });
     expect(behavior.record).toHaveBeenCalledTimes(1);
     expect(behavior.record.mock.calls[0][0]).toMatchObject({
       actor: { tenantId: 't1', username: 'zhang' },

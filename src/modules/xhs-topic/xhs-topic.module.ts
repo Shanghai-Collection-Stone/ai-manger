@@ -48,6 +48,11 @@ import { XhsTopicCleanupSettingsService } from './services/xhs-topic-cleanup-set
     XhsTopicCleanupService,
     XhsTopicCleanupSettingsService,
     XhsTopicRepositoryService,
+    // 文章库回收站按字符串令牌清空选题文章，避免两个模块静态互相依赖
+    {
+      provide: 'XhsTopicRepositoryService',
+      useExisting: XhsTopicRepositoryService,
+    },
     XhsTopicService,
   ],
   exports: [

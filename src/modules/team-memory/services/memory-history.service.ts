@@ -35,6 +35,7 @@ import {
 } from '../team-memory.constants.js';
 import { MemoryPreferenceService } from './memory-preference.service.js';
 import { WorkNoteService } from './work-note.service.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /** 业务数据行：字段一律当未知值读，用前转换 */
 type Row = Record<string, unknown>;
@@ -596,7 +597,7 @@ export class MemoryHistoryService {
   }
 
   /**
-   * @description 还没有作品笔记的作品引用：出了成片或进了发布库的抖音脚本、文章库里的文章（来自子选题的按子选题）。
+   * @description 还没有作品笔记的作品引用：出了成片或进了发布库的抖音脚本、文章库里的文章（来自子选题的按子选题），不含回收站。
    * @keyword-cn 待建作品笔记
    * @keyword-en history-work-refs
    */
@@ -605,7 +606,10 @@ export class MemoryHistoryService {
   ): Promise<{ douyin: string[]; xhs: string[] }> {
     const [registered, published] = await Promise.all([
       this.works.distinct('ref', { tenantId }),
-      this.publishWorks.distinct('topicId', businessTenantFilter(tenantId)),
+      this.publishWorks.distinct('topicId', {
+        ...businessTenantFilter(tenantId),
+        ...ACTIVE_MEDIA,
+      }),
     ]);
     const known = new Set(registered.map(String));
     const publishedIds = published
@@ -632,9 +636,10 @@ export class MemoryHistoryService {
       ),
     ].filter((ref) => !known.has(ref));
     const articles = await this.articles
-      .find(businessTenantFilter(tenantId), {
-        projection: { id: 1, source: 1, 'meta.xhsTopicId': 1 },
-      })
+      .find(
+        { ...businessTenantFilter(tenantId), ...ACTIVE_MEDIA },
+        { projection: { id: 1, source: 1, 'meta.xhsTopicId': 1 } },
+      )
       .toArray();
     const xhs = [
       ...new Set(
@@ -692,6 +697,7 @@ export class MemoryHistoryService {
       });
       const articleFilter = {
         ...businessTenantFilter(tenantId),
+        ...ACTIVE_MEDIA,
         createdAt: range,
       };
       counts = await Promise.all([
@@ -1015,6 +1021,7 @@ export class MemoryHistoryService {
     // 存进文章库
     for await (const articles of this.pages(this.articles, {
       ...businessTenantFilter(tenantId),
+      ...ACTIVE_MEDIA,
       createdAt: range,
     })) {
       await write(

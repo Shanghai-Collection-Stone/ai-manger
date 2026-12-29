@@ -165,6 +165,7 @@ export class DouyinVideoFxService {
         name: `AI动效素材 ${clip.zh}`.slice(0, 80),
         scope,
         tags: ['抖音动效素材', 'AI生成', `选题${topicId}`],
+        origin: 'ai-clip',
         durationSeconds: DOUYIN_FX_SECONDS,
       });
       return {

@@ -15,7 +15,7 @@ import { extname } from 'path';
  *   **不引 ali-oss SDK**：这里只需要两件事——签一张 PostObject 表单策略、删几个对象。
  *   前者是 `base64(policyJSON)` + `HMAC-SHA1`，后者是一个带签名头的 DELETE，两个加起来
  *   不到 60 行 `node:crypto`；为此拉进一个几 MB、自带重试与分片逻辑的 SDK 不划算，还多一条
- *   要跟着升级的供应链。要上分片续传时再换 SDK 也不迟，届时改的只有这个文件。
+ *   要跟着升级的供应链。视频的分片续传同理：只多五个带签名的请求，分片由前端直传。
  *
  *   **签名只在服务端**：AccessKeySecret 不下发给桌面端——安装包是可解包的，密钥落到用户
  *   机器上等于公开。前端拿到的票据限定了对象键、大小上限和过期时间。
@@ -43,6 +43,20 @@ export interface OssUploadTicket {
   maxSizeBytes: number;
   expireAt: string;
 }
+
+/** @description 一次分片上传的初始信息；分片大小由服务端按文件大小算出，续传时必须沿用。 @keyword-cn 分片上传会话, 断点续传 @keyword-en multipart-session, resumable-upload */
+export interface OssMultipartSession {
+  key: string;
+  uploadId: string;
+  partSize: number;
+  partCount: number;
+  publicUrl: string;
+}
+
+/** @description 默认分片大小 8MB；文件很大时放大，保证分片数不超过一次列举的上限。 @keyword-cn 分片大小 @keyword-en multipart-part-size */
+const MULTIPART_PART_BYTES = 8 * 1024 * 1024;
+/** @description 分片数上限，与 OSS 单次列举分片的条数一致，列举不用翻页。 @keyword-cn 分片数量上限 @keyword-en multipart-max-parts */
+const MULTIPART_MAX_PARTS = 1000;
 
 /** @description 默认视频单文件上限 2GB。 */
 const DEFAULT_VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024;
@@ -195,6 +209,17 @@ export class OssStorageService {
     return `${rootDir}/${input.scene}/${tenant}/${year}/${month}/${randomUUID()}${ext}`;
   }
 
+  /** @description 验证对象键属于相应租户的视频或封面存储路径，兼容改过存储根前缀的历史记录。 @keyword-cn 视频对象归属, 存储路径校验 @keyword-en video-object-ownership, validate-storage-key */
+  isVideoLibraryKey(key: string, tenantId?: string): boolean {
+    const segments = key.split('/');
+    const [scene, tenant, year, month, file] = segments.slice(-5);
+    const expectedTenant = String(tenantId ?? '').trim().replace(/[^A-Za-z0-9_-]/g, '') || 'platform';
+    return segments.length >= 5 && segments.every((segment) => segment && segment !== '.' && segment !== '..')
+      && (scene === 'video' || scene === 'poster') && tenant === expectedTenant
+      && /^\d{4}$/.test(year) && /^(0[1-9]|1[0-2])$/.test(month)
+      && /^[0-9a-f-]{36}(?:\.[a-z0-9]{1,8})?$/i.test(file);
+  }
+
   /**
    * @description 拼可访问地址。配了 `OSS_PUBLIC_BASE_URL`（CDN / 自定义域名）就以它为准，
    *   否则回落到 bucket 的默认外网域名。
@@ -273,6 +298,154 @@ export class OssStorageService {
       maxSizeBytes,
       expireAt: expiration.toISOString(),
     };
+  }
+
+  /**
+   * @description 发出一次分片上传管理请求（V1 头签名）；`subresources` 参与签名，`query` 只拼到地址上。
+   * @keyword-cn 分片管理请求, 请求签名
+   * @keyword-en multipart-request, request-signature
+   */
+  private async multipartRequest(
+    method: 'GET' | 'POST' | 'DELETE',
+    key: string,
+    subresources: Array<[string, string?]>,
+    options: { query?: Record<string, string>; contentType?: string; body?: string } = {},
+  ): Promise<{ status: number; text: string }> {
+    const config = this.requireConfig();
+    const date = new Date().toUTCString();
+    const contentType = options.contentType ?? '';
+    const canonical = subresources
+      .map(([name, value]) => (value === undefined ? name : `${name}=${value}`))
+      .join('&');
+    const signature = createHmac('sha1', config.accessKeySecret)
+      .update(`${method}\n\n${contentType}\n${date}\n/${config.bucket}/${key}?${canonical}`, 'utf8')
+      .digest('base64');
+    const search = [
+      ...subresources.map(([name, value]) => (value === undefined ? name : `${name}=${encodeURIComponent(value)}`)),
+      ...Object.entries(options.query ?? {}).map(([name, value]) => `${name}=${encodeURIComponent(value)}`),
+    ].join('&');
+    const response = await fetch(`${this.objectUrl(key)}?${search}`, {
+      method,
+      headers: {
+        Date: date,
+        Authorization: `OSS ${config.accessKeyId}:${signature}`,
+        ...(contentType ? { 'Content-Type': contentType } : {}),
+      },
+      body: options.body,
+      signal: AbortSignal.timeout(60_000),
+    });
+    return { status: response.status, text: await response.text() };
+  }
+
+  /**
+   * @description 开始一次分片上传；对象键由服务端生成，调用方只拿到会话编号和分片大小。
+   * @keyword-cn 开始分片上传, 断点续传
+   * @keyword-en start-multipart-upload, resumable-upload
+   */
+  async startMultipartUpload(input: {
+    scene: OssUploadScene;
+    fileName?: string;
+    contentType?: string;
+    tenantId?: string;
+    sizeBytes: number;
+  }): Promise<OssMultipartSession> {
+    const key = this.buildObjectKey(input);
+    const { status, text } = await this.multipartRequest('POST', key, [['uploads']], {
+      contentType: this.normalizeContentType(input.contentType) || 'application/octet-stream',
+    });
+    const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(text)?.[1];
+    if (status !== 200 || !uploadId) throw new Error(`OSS_MULTIPART_START_FAILED_${status}`);
+    const partSize = Math.max(MULTIPART_PART_BYTES, Math.ceil(input.sizeBytes / MULTIPART_MAX_PARTS));
+    return {
+      key,
+      uploadId,
+      partSize,
+      partCount: Math.max(1, Math.ceil(input.sizeBytes / partSize)),
+      publicUrl: this.publicUrl(key),
+    };
+  }
+
+  /**
+   * @description 列出已传到 OSS 的分片；会话不存在或已过期时返回 null，由前端重新开始。
+   * @keyword-cn 已传分片列表, 续传进度
+   * @keyword-en list-uploaded-parts, resume-progress
+   */
+  async listMultipartParts(
+    key: string,
+    uploadId: string,
+  ): Promise<Array<{ partNumber: number; etag: string; sizeBytes: number }> | null> {
+    const { status, text } = await this.multipartRequest('GET', key, [['uploadId', uploadId]], {
+      query: { 'max-parts': String(MULTIPART_MAX_PARTS) },
+    });
+    if (status === 404) return null;
+    if (status !== 200) throw new Error(`OSS_MULTIPART_LIST_FAILED_${status}`);
+    return Array.from(text.matchAll(/<Part>([\s\S]*?)<\/Part>/g), ([, part]) => ({
+      partNumber: Number(/<PartNumber>(\d+)<\/PartNumber>/.exec(part)?.[1]),
+      etag: (/<ETag>([^<]+)<\/ETag>/.exec(part)?.[1] ?? '').replace(/&quot;|"/g, ''),
+      sizeBytes: Number(/<Size>(\d+)<\/Size>/.exec(part)?.[1] ?? 0),
+    }));
+  }
+
+  /**
+   * @description 签发单个分片的 PUT 地址，有效期与直传票据相同；签名锁定对象、会话与分片号。
+   * @keyword-cn 分片上传地址, 直传签名
+   * @keyword-en sign-part-url, upload-signature
+   */
+  signPartUploadUrl(key: string, uploadId: string, partNumber: number): string {
+    const config = this.requireConfig();
+    const expires = Math.floor(Date.now() / 1000) + this.readExpireSeconds();
+    const subresource = `partNumber=${partNumber}&uploadId=${uploadId}`;
+    const signature = createHmac('sha1', config.accessKeySecret)
+      .update(`PUT\n\n\n${expires}\n/${config.bucket}/${key}?${subresource}`, 'utf8')
+      .digest('base64');
+    const query = new URLSearchParams({
+      partNumber: String(partNumber),
+      uploadId,
+      OSSAccessKeyId: config.accessKeyId,
+      Expires: String(expires),
+      Signature: signature,
+    });
+    return `${this.objectUrl(key)}?${query.toString()}`;
+  }
+
+  /**
+   * @description 核对分片连续且总大小与文件一致后合并成一个对象；缺片时返回 null，前端补传后再来。
+   * @keyword-cn 完成分片上传, 分片校验
+   * @keyword-en complete-multipart-upload, verify-parts
+   */
+  async completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    sizeBytes: number,
+  ): Promise<{ key: string; url: string } | null> {
+    const parts = await this.listMultipartParts(key, uploadId);
+    if (!parts) {
+      // 合并成功但回执丢失时会话已不存在，对象大小吻合就视为已经完成
+      const existing = await this.headObject(key);
+      return existing?.sizeBytes === sizeBytes ? { key, url: this.publicUrl(key) } : null;
+    }
+    const ordered = parts.sort((left, right) => left.partNumber - right.partNumber);
+    const total = ordered.reduce((sum, part) => sum + part.sizeBytes, 0);
+    if (!ordered.length || total !== sizeBytes || ordered.some((part, index) => part.partNumber !== index + 1)) return null;
+    const body = `<CompleteMultipartUpload>${ordered
+      .map((part) => `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>"${part.etag}"</ETag></Part>`)
+      .join('')}</CompleteMultipartUpload>`;
+    const { status, text } = await this.multipartRequest('POST', key, [['uploadId', uploadId]], {
+      contentType: 'application/xml',
+      body,
+    });
+    if (status !== 200 || text.includes('<Error>')) throw new Error(`OSS_MULTIPART_COMPLETE_FAILED_${status}`);
+    return { key, url: this.publicUrl(key) };
+  }
+
+  /**
+   * @description 放弃一次分片上传并释放已传分片；会话已不存在也算成功。
+   * @keyword-cn 放弃分片上传, 清理分片
+   * @keyword-en abort-multipart-upload, cleanup-parts
+   */
+  async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+    const { status } = await this.multipartRequest('DELETE', key, [['uploadId', uploadId]]);
+    if (status !== 204 && status !== 200 && status !== 404) throw new Error(`OSS_MULTIPART_ABORT_FAILED_${status}`);
   }
 
   /**
@@ -581,6 +754,7 @@ export class OssStorageService {
       .join('/')}`;
     const response = await fetch(url, {
       method: 'DELETE',
+      signal: AbortSignal.timeout(30_000),
       headers: {
         Date: date,
         Authorization: `OSS ${config.accessKeyId}:${signature}`,

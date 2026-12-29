@@ -16,6 +16,7 @@ import { AdminService } from '../../admin/services/admin.service.js';
 import { AiBillingService } from '../../ai-billing/services/ai-billing.service.js';
 import { DouyinPersonaRepositoryService } from '../../douyin-persona/services/douyin-persona-repository.service.js';
 import { buildPersonaVoiceSection } from '../../douyin-persona/services/douyin-persona-prompt.js';
+import type { VideoOrigin } from '../../video-library/entities/video.entity.js';
 import { OssStorageService } from '../../video-library/services/oss-storage.service.js';
 import { VideoLibraryService } from '../../video-library/services/video-library.service.js';
 import type { WorkflowNodeRuntime } from '../../workflow-model/entities/workflow-model.entity.js';
@@ -1012,6 +1013,7 @@ export class DouyinShuyanVideoService implements OnModuleInit, OnModuleDestroy {
           'AI生成',
           '数眼智能',
         ],
+        origin: row.mode === 'shot' ? 'ai-clip' : 'final',
       });
       if (topic) {
         if (row.mode === 'shot' && row.shotId && shotIndex >= 0) {
@@ -1070,6 +1072,7 @@ export class DouyinShuyanVideoService implements OnModuleInit, OnModuleDestroy {
       duration?: number;
       scope: DouyinScope;
       tags: string[];
+      origin: VideoOrigin;
     },
   ): Promise<{ id: number; url: string }> {
     const common = {
@@ -1084,6 +1087,7 @@ export class DouyinShuyanVideoService implements OnModuleInit, OnModuleDestroy {
       width: null,
       height: null,
       tags: input.tags,
+      origin: input.origin,
     };
     if (!this.oss.isConfigured()) {
       this.logger.warn('[saveVideo] OSS 未配置，视频库登记数眼临时地址');

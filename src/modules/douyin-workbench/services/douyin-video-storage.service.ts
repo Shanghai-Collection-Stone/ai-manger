@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import type { VideoOrigin } from '../../video-library/entities/video.entity.js';
 import { OssStorageService } from '../../video-library/services/oss-storage.service.js';
 import { VideoLibraryService } from '../../video-library/services/video-library.service.js';
 
@@ -19,6 +20,8 @@ export interface DouyinOutputVideoMeta {
   name: string;
   scope: DouyinScope;
   tags: string[];
+  /** @description 整片还是片段，决定入库后自动归到哪个分组。 */
+  origin: VideoOrigin;
   durationSeconds?: number;
   width?: number;
   height?: number;

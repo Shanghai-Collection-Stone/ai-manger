@@ -873,6 +873,7 @@ export class DouyinOpensourceVideoService
           'AI生成',
           '自建MiniMax-H3',
         ],
+        origin: row.mode === 'shot' ? 'ai-clip' : 'final',
         durationSeconds: Number(job.duration) || undefined,
         width: Number(job.width) || undefined,
         height: Number(job.height) || undefined,

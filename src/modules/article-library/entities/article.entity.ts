@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import type { MediaTrashState } from '../../media-trash/media-trash.js';
 import type { ArticlePublishStatus } from './article-library.entity.js';
 
 /**
@@ -16,10 +17,11 @@ export interface ArticleContent {
 }
 
 /**
- * @description 文章实体（所属文章库 + 发布状态 + 租约字段）
+ * @description 文章实体（所属文章库 + 发布状态 + 租约字段 + 回收站状态）
+ * @keyword-cn 文章实体, 回收站状态
  * @keyword-en article entity with publish status and lease fields
  */
-export interface ArticleEntity extends ArticleContent {
+export interface ArticleEntity extends ArticleContent, MediaTrashState {
   _id: ObjectId;
   id: number;
   libraryId: number;

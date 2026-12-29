@@ -29,6 +29,7 @@ import { ArticleLibraryService } from '../../article-library/services/article-li
 import { ContextService } from '../../context/services/context.service.js';
 import { ContextRole } from '../../context/enums/context.enums.js';
 import { TikhubXhsService } from '../../tikhub/services/tikhub-xhs.service.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @type {string} 小红书数据采集按每天固定时刻跑：默认当天 23:59，取当日收盘数据。
@@ -300,6 +301,7 @@ export class XhsTopicCrawlService implements OnModuleInit, OnModuleDestroy {
     const cursor = this.articles.find({
       source: 'xhs-topic',
       publishStatus: 'published',
+      ...ACTIVE_MEDIA,
     });
     let count = 0;
     for await (const article of cursor) {
@@ -416,6 +418,55 @@ export class XhsTopicCrawlService implements OnModuleInit, OnModuleDestroy {
       nextRunAt: firstRunAt,
       createdAt: now,
     });
+    return true;
+  }
+
+  /**
+   * @description 文章从回收站恢复后续上原采集计划：沿用原来的采集区间，已过期的不重新开始，用户关掉的监控保持关闭；
+   *   恢复到别的文章库时同步改绑，否则抓取会按旧库找不到笔记。
+   * @keyword-cn 恢复文章采集, 沿用采集区间
+   * @keyword-en resume-restored-article-crawl, keep-crawl-window
+   * @param input 恢复后的文章、所在文章库与来源子选题。
+   * @returns {Promise<boolean>} 是否命中调度行。
+   */
+  async resumeArticleSchedule(input: {
+    topicId: number;
+    articleId: number;
+    libraryId: number;
+  }): Promise<boolean> {
+    const [current, topic] = await Promise.all([
+      this.schedules.findOne({ topicId: input.topicId }),
+      this.topics.getChildTopicById(input.topicId),
+    ]);
+    if (!topic) return false;
+    // 在回收站期间才收到发布结果的文章还没有计划，按首次发布处理
+    if (!current)
+      return this.syncArticlePublishSchedule({ ...input, status: 'published' });
+    const now = new Date();
+    const expired = new Date(current.endAt).getTime() <= now.getTime();
+    const resumable =
+      current.status === 'cancelled' && topic.crawl?.status !== 'cancelled';
+    await this.schedules.updateOne(
+      { topicId: input.topicId },
+      {
+        $set: {
+          articleId: input.articleId,
+          libraryId: input.libraryId,
+          updatedAt: now,
+          ...(resumable && expired ? { status: 'completed' as const } : {}),
+          ...(resumable && !expired
+            ? {
+                status: 'waiting' as const,
+                nextRunAt: await this.resolveFirstDailyRunAt(
+                  { tenantId: current.tenantId, userId: current.userId },
+                  now,
+                  current.startAt,
+                ),
+              }
+            : {}),
+        },
+      },
+    );
     return true;
   }
 
@@ -1679,7 +1730,7 @@ export class XhsTopicCrawlService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * @description 汇总本次抓取要覆盖的已发布笔记：取该子选题在文章库里全部带 NoteId 的已发布文章，
-   *   查不到时回退到调度记录绑定的那一篇，保证任务始终有明确的抓取对象。
+   *   查不到时回退到调度记录绑定的那一篇，保证任务始终有明确的抓取对象。回收站里的文章不抓。
    * @keyword-cn 汇总已发布笔记, 抓取目标清单
    * @keyword-en collect-published-notes, crawl-target-list
    * @param topicId 子选题 ID。
@@ -1692,7 +1743,11 @@ export class XhsTopicCrawlService implements OnModuleInit, OnModuleDestroy {
   ): Promise<CrawlTargetNote[]> {
     const rows = await this.articles
       .find(
-        { libraryId: schedule.libraryId, publishStatus: 'published' },
+        {
+          libraryId: schedule.libraryId,
+          publishStatus: 'published',
+          ...ACTIVE_MEDIA,
+        },
         { projection: { id: 1, title: 1, meta: 1 } },
       )
       .toArray();
@@ -1713,7 +1768,11 @@ export class XhsTopicCrawlService implements OnModuleInit, OnModuleDestroy {
     if (notes.length) return notes;
     // 兜底：文章的 meta.xhsTopicId 缺失时仍能按调度绑定的那篇文章抓。
     const bound = await this.articles.findOne(
-      { id: schedule.articleId, libraryId: schedule.libraryId },
+      {
+        id: schedule.articleId,
+        libraryId: schedule.libraryId,
+        ...ACTIVE_MEDIA,
+      },
       { projection: { id: 1, title: 1, meta: 1 } },
     );
     const boundNoteId =

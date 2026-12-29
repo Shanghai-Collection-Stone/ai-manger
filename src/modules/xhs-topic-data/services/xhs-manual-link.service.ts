@@ -9,6 +9,7 @@ import type { Collection, Db } from 'mongodb';
 import { ArticleLibraryService } from '../../article-library/services/article-library.service.js';
 import { ArticleService } from '../../article-library/services/article.service.js';
 import type { ArticleEntity } from '../../article-library/entities/article.entity.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 import { XhsTopicRepositoryService } from '../../xhs-topic/services/xhs-topic-repository.service.js';
 import type { XhsTopicEntity } from '../../xhs-topic/entities/xhs-topic.entity.js';
 
@@ -66,7 +67,7 @@ export class XhsManualLinkService {
   }
 
   /**
-   * @description 创建一条手动添加的已发布笔记记录；链接里解析不到 NoteId、文章库不存在或该库已有同一笔记时拒绝。
+   * @description 创建一条手动添加的已发布笔记记录；链接里解析不到 NoteId、文章库不存在或该库已有同一笔记（不含回收站）时拒绝。
    * @keyword-cn 手动添加链接, 解析笔记ID, 重复笔记拦截
    * @keyword-en manual-note-link, parse-note-id, duplicate-note-guard
    * @param input 目标文章库、标题与链接。
@@ -96,6 +97,7 @@ export class XhsManualLinkService {
       {
         libraryId: input.libraryId,
         'meta.NoteId': { $in: [noteId, noteId.toUpperCase()] },
+        ...ACTIVE_MEDIA,
       },
       { projection: { id: 1 } },
     );

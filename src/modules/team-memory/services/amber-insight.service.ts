@@ -276,9 +276,14 @@ export class AmberInsightService {
               },
             )
             .toArray();
+          // 文章已进回收站的子选题在选题页看不到，这里也不计数
+          const trashed =
+            type === 'xhs-topic'
+              ? await this.data.trashedXhsTopicIds(actor.tenantId)
+              : new Set<number>();
           const counts = new Map<number, number>();
           for (const row of rows)
-            if (row.kind === 'child')
+            if (row.kind === 'child' && !trashed.has(Number(row.id)))
               counts.set(
                 Number(row.parentId),
                 (counts.get(Number(row.parentId)) ?? 0) + 1,

@@ -1,6 +1,8 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  Equals,
   IsArray,
   IsIn,
   IsInt,
@@ -10,6 +12,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 /**
@@ -104,6 +107,35 @@ export class UpdateDouyinPublishWorkDto {
   @IsOptional()
   @IsMongoId()
   libraryId?: string;
+}
+
+/**
+ * @description 校验回收站批量操作的作品编号。
+ * @keyword-cn 回收站作品参数
+ * @keyword-en trash-work-ids-dto
+ */
+export class DouyinPublishTrashIdsDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: '请选择要操作的作品' })
+  @IsMongoId({ each: true, message: '请选择要操作的作品' })
+  ids!: string[];
+}
+
+/**
+ * @description 校验彻底清除参数：清空必须显式传 `all: true`，否则要给出作品编号。
+ * @keyword-cn 彻底清除参数, 清空回收站
+ * @keyword-en purge-works-dto, empty-work-trash
+ */
+export class PurgeDouyinPublishTrashDto {
+  @IsOptional()
+  @Equals(true)
+  all?: true;
+
+  @ValidateIf((body: PurgeDouyinPublishTrashDto) => body.all !== true)
+  @IsArray({ message: '请选择要操作的作品' })
+  @ArrayMinSize(1, { message: '请选择要操作的作品' })
+  @IsMongoId({ each: true, message: '请选择要操作的作品' })
+  ids?: string[];
 }
 
 /**

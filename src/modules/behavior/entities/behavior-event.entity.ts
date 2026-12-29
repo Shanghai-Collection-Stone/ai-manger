@@ -16,6 +16,7 @@ export const BEHAVIOR_EVENT_TYPES = [
   'xhs.article.save',
   'xhs.article.publish',
   'xhs.article.delete',
+  'xhs.article.restore',
   'douyin.script.drafts',
   'douyin.script.confirm',
   'douyin.script.discard',
@@ -23,6 +24,8 @@ export const BEHAVIOR_EVENT_TYPES = [
   'douyin.video.saved',
   'douyin.work.save',
   'douyin.work.publish',
+  'douyin.work.delete',
+  'douyin.work.restore',
   'douyin.topic.delete',
   'video.delete',
 ] as const;
@@ -64,8 +67,11 @@ export const BEHAVIOR_EVENT_SOURCES: Record<BehaviorEventType, BehaviorSource> =
     'video.delete': 'video-pairing',
     'xhs.article.publish': 'publish',
     'xhs.article.delete': 'publish',
+    'xhs.article.restore': 'publish',
     'douyin.work.save': 'publish',
     'douyin.work.publish': 'publish',
+    'douyin.work.delete': 'publish',
+    'douyin.work.restore': 'publish',
   };
 
 /**

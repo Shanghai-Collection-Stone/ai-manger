@@ -150,7 +150,9 @@ export class DouyinPublishTaskController {
   ) {
     const library = req.douyinPublishLibrary;
     await this.works.updatePublishResult(id, library._id, body);
-    const work = await this.works.getForLibrary(id, library._id);
+    const work = await this.works.getForLibrary(id, library._id, {
+      includeTrashed: true,
+    });
     return {
       ok: true,
       douyinVideoId: work?.douyinVideoId ?? null,

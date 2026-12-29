@@ -32,3 +32,29 @@ export const GALLERY_MATERIAL_TAGS = [
   '画布成品',
   '灵感画布',
 ] as const;
+
+/**
+ * @description 图库中由系统写入的封面类标签。
+ * @keyword-cn 系统封面标签, 图库标签
+ * @keyword-en system-cover-tags, gallery-tags
+ */
+export const GALLERY_COVER_TAGS = [
+  '封面',
+  '拼图封面',
+  '自动封面',
+  'canvas封面',
+] as const;
+
+/**
+ * @description 由程序写入并按字面值识别的全部标签，不能合并、改名、清理或设同义词。
+ * @keyword-cn 系统标签全集, 标签保护
+ * @keyword-en all-system-tags, protected-tags
+ */
+export const GALLERY_SYSTEM_TAGS = [
+  ...GALLERY_COVER_TAGS,
+  ...GALLERY_MATERIAL_TAGS,
+  '动态封面',
+  '动态拼图',
+  '动态内页',
+  '自动拼图',
+] as const;

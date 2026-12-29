@@ -10,6 +10,7 @@ import {
 import { businessTenantFilter } from '../../netdisk/services/drive-scope.js';
 import { escapeRegex } from '../../netdisk/services/drive-path.js';
 import { textOf } from '../team-memory.constants.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 type Row = Document;
 
@@ -253,7 +254,7 @@ export class MemoryDataService {
 
   /**
    * @description 找可以引用的业务数据：图文（文章库文章）、视频（视频库视频与抖音发布作品）、网页（本空间抓过的外网链接）、知识（引用知识条目），
-   *   按更新时间从新到旧，keyword 搜标题（图文、网页和知识也搜正文 / 地址 / 内容）。只查本空间的数据。
+   *   按更新时间从新到旧，keyword 搜标题（图文、网页和知识也搜正文 / 地址 / 内容）。只查本空间的数据，回收站里的文章和抖音作品不列出。
    * @keyword-cn 搜索可引用数据
    * @keyword-en search-references
    */
@@ -273,6 +274,7 @@ export class MemoryDataService {
         .find(
           {
             ...businessTenantFilter(tenantId),
+            ...ACTIVE_MEDIA,
             ...(like ? { $or: [{ title: like }, { text: like }] } : {}),
           },
           {
@@ -360,6 +362,7 @@ export class MemoryDataService {
         .find(
           {
             ...businessTenantFilter(tenantId),
+            ...ACTIVE_MEDIA,
             ...(like ? { $or: [{ name: like }, { note: like }, { topicTitle: like }] } : {}),
           },
           { projection: { id: 1, name: 1, note: 1, url: 1, coverUrl: 1, durationMs: 1, userId: 1, updatedAt: 1 } },
@@ -371,6 +374,7 @@ export class MemoryDataService {
         .find(
           {
             ...businessTenantFilter(tenantId),
+            ...ACTIVE_MEDIA,
             ...(like ? { $or: [{ title: like }, { description: like }] } : {}),
           },
           { projection: { title: 1, description: 1, videoUrl: 1, coverUrl: 1, status: 1, userId: 1, updatedAt: 1 } },
@@ -460,7 +464,7 @@ export class MemoryDataService {
     topicId: number,
   ): Promise<{ work: Row | null; snapshot: Row | null }> {
     const work = await this.works.findOne(
-      { ...businessTenantFilter(tenantId), topicId },
+      { ...businessTenantFilter(tenantId), ...ACTIVE_MEDIA, topicId },
       { sort: { updatedAt: -1 } },
     );
     const snapshot = work
@@ -485,6 +489,7 @@ export class MemoryDataService {
       this.articles.findOne(
         {
           ...businessTenantFilter(tenantId),
+          ...ACTIVE_MEDIA,
           source: 'xhs-topic',
           'meta.xhsTopicId': topicId,
         },
@@ -493,6 +498,37 @@ export class MemoryDataService {
       this.xhsStats.findOne({ topicId }, { sort: { dataAt: -1 } }),
     ]);
     return { article, stat };
+  }
+
+  /**
+   * @description 文章只剩在回收站里的小红书子选题 ID，母选题的子选题计数与引用卡片据此排除；不传 ids 时查整个空间。
+   * @keyword-cn 回收站选题
+   * @keyword-en trashed-xhs-topics
+   */
+  async trashedXhsTopicIds(
+    tenantId: string,
+    ids?: number[],
+  ): Promise<Set<number>> {
+    const base = {
+      ...businessTenantFilter(tenantId),
+      source: 'xhs-topic',
+    };
+    const trashed = await this.articles.distinct('meta.xhsTopicId', {
+      ...base,
+      trashedAt: { $exists: true },
+      ...(ids ? { 'meta.xhsTopicId': { $in: ids } } : {}),
+    });
+    if (!trashed.length) return new Set();
+    const active = new Set(
+      (
+        await this.articles.distinct('meta.xhsTopicId', {
+          ...base,
+          ...ACTIVE_MEDIA,
+          'meta.xhsTopicId': { $in: trashed },
+        })
+      ).map(Number),
+    );
+    return new Set(trashed.map(Number).filter((id) => !active.has(id)));
   }
 
   /**
@@ -524,7 +560,7 @@ export class MemoryDataService {
     }
     if (parsed.type === 'article') {
       const article = await this.articles.findOne(
-        { ...businessTenantFilter(tenantId), id },
+        { ...businessTenantFilter(tenantId), ...ACTIVE_MEDIA, id },
         { projection: { publishStatus: 1 } },
       );
       return { published: article?.publishStatus === 'published', metrics: [] };
@@ -626,6 +662,7 @@ export class MemoryDataService {
       videoId
         ? this.videos.findOne({
             ...businessTenantFilter(tenantId),
+            ...ACTIVE_MEDIA,
             id: videoId,
           })
         : null,
@@ -673,6 +710,7 @@ export class MemoryDataService {
   ): Promise<Partial<MemoryDataCard> | null> {
     const work = await this.works.findOne({
       ...businessTenantFilter(tenantId),
+      ...ACTIVE_MEDIA,
       _id: new ObjectId(id),
     });
     if (!work) return null;
@@ -715,6 +753,9 @@ export class MemoryDataService {
     if (!topic) return null;
     const draft = topic.article as Row | undefined;
     const { article, stat } = await this.xhsPerformance(tenantId, id);
+    // 文章只剩在回收站里的选题对用户已经不可见，引用卡片和 AI 分析也不再给出内容
+    if (!article && (await this.trashedXhsTopicIds(tenantId, [id])).has(id))
+      return null;
     return {
       title: String(draft?.title || topic.title || ''),
       owner: await this.ownerName(tenantId, topic.userId, owners),
@@ -747,6 +788,7 @@ export class MemoryDataService {
   ): Promise<Partial<MemoryDataCard> | null> {
     const article = await this.articles.findOne({
       ...businessTenantFilter(tenantId),
+      ...ACTIVE_MEDIA,
       id,
     });
     if (!article) return null;
@@ -780,6 +822,7 @@ export class MemoryDataService {
   ): Promise<Partial<MemoryDataCard> | null> {
     const video = await this.videos.findOne({
       ...businessTenantFilter(tenantId),
+      ...ACTIVE_MEDIA,
       id,
     });
     if (!video) return null;

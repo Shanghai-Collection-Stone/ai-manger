@@ -20,6 +20,7 @@ import { addRetentionDays } from '../xhs-topic-retention.constants.js';
 import { XhsTopicCleanupSettingsService } from './xhs-topic-cleanup-settings.service.js';
 import { BehaviorEventService } from '../../behavior/services/behavior-event.service.js';
 import { clipBehaviorText } from '../../behavior/behavior.constants.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /**
  * @description 手动添加笔记链接时独立子选题使用的题目类型，数据监控行副标题会展示它。
@@ -78,6 +79,7 @@ export class XhsTopicRepositoryService {
    * @description 在给定子选题里挑出已经存入文章库的那些 ID。
    * 只按选题 ID 反查入库记录：选题集合的 userId 存后台用户 ObjectId，文章集合的 userId 存用户名，
    * 两个口径不一致，用 userId 关联会永远查不到，所以隔离交给传入的选题 ID 与租户条件。
+   * 回收站里的文章同样算已入库：否则选题会以草稿形式重新出现，草稿和母题也会被自动清理掉，恢复后对不上来源。
    * @keyword-cn 已入库子选题, 文章库来源
    * @keyword-en stored-topic-ids, article-library-source
    * @param scope 当前租户与用户作用域。
@@ -87,6 +89,42 @@ export class XhsTopicRepositoryService {
     scope: { tenantId?: string; userId: string },
     topicIds: number[],
   ): Promise<Set<number>> {
+    return this.findArticleTopicIds(scope, topicIds);
+  }
+
+  /**
+   * @description 挑出文章只剩在回收站里的子选题：数据看板和 AI 资料不再展示它们，恢复文章后自动回来。
+   * @keyword-cn 回收站选题, 看板排除
+   * @keyword-en trashed-topic-ids, dashboard-exclusion
+   * @param scope 当前租户与用户作用域。
+   * @param topicIds 待判定的子选题业务 ID 列表。
+   */
+  async listTrashedArticleTopicIds(
+    scope: { tenantId?: string; userId: string },
+    topicIds: number[],
+  ): Promise<Set<number>> {
+    const trashed = await this.findArticleTopicIds(scope, topicIds, {
+      trashedAt: { $exists: true },
+    });
+    if (!trashed.size) return trashed;
+    const active = await this.findArticleTopicIds(
+      scope,
+      [...trashed],
+      ACTIVE_MEDIA,
+    );
+    return new Set([...trashed].filter((topicId) => !active.has(topicId)));
+  }
+
+  /**
+   * @description 按子选题 ID 反查文章集合，返回有匹配文章的选题 ID。
+   * @keyword-cn 反查入库文章
+   * @keyword-en find-article-topic-ids
+   */
+  private async findArticleTopicIds(
+    scope: { tenantId?: string; userId: string },
+    topicIds: number[],
+    extra: Filter<Document> = {},
+  ): Promise<Set<number>> {
     const candidateIds = topicIds.filter(
       (topicId) => Number.isInteger(topicId) && topicId > 0,
     );
@@ -95,6 +133,7 @@ export class XhsTopicRepositoryService {
     const filter: Filter<Document> = {
       source: 'xhs-topic',
       'meta.xhsTopicId': { $in: candidateIds },
+      ...extra,
     };
     if (tenantId) filter.tenantId = tenantId;
     const storedArticles = await this.articles
@@ -114,7 +153,7 @@ export class XhsTopicRepositoryService {
   /**
    * @description 查询当前用户自己的子选题各自存在哪个文章库、对应哪篇库内文章：先按选题集合确认归属
    *   （文章集合的 userId 口径不同，不能用它判定），再按 `meta.xhsTopicId` 一次查出；同一子选题有多篇时取最早入库的那篇。
-   *   代替前端把每个文章库的文章逐库拉下来比对。
+   *   代替前端把每个文章库的文章逐库拉下来比对。回收站里的文章没有所在库。
    * @keyword-cn 查询文章所在库, 保存转移动
    * @keyword-en locate-topic-articles, save-as-move
    * @param scope 当前租户与用户作用域。
@@ -147,6 +186,7 @@ export class XhsTopicRepositoryService {
     const filter: Filter<Document> = {
       source: 'xhs-topic',
       'meta.xhsTopicId': { $in: ownedIds },
+      ...ACTIVE_MEDIA,
     };
     if (tenantId) filter.tenantId = tenantId;
     const stored = await this.articles
@@ -191,7 +231,8 @@ export class XhsTopicRepositoryService {
 
   /**
    * @description 按当前租户和用户读取母题及其真实子题列表。选题页传默认值剔除已存入文章库的子题；
-   *   数据看板传 `includeStoredArticles` 保留它们——已发文的子选题恰恰是最需要看抓取数据的那批。
+   *   数据看板传 `includeStoredArticles` 保留它们——已发文的子选题恰恰是最需要看抓取数据的那批；
+   *   文章只剩在回收站里的仍然剔除，自动清理要靠它们判断母题能不能删，另传 `includeTrashedArticles` 保留。
    *   文章（含画板与图层）是选题集合里最大的字段：先不带文章读出全部母子题，定好要展示的子题后只为它们补读文章，
    *   已入库被剔除的子题不再白读整篇；`withArticles: false` 时完全不读文章（数据看板、清理任务用不到）。
    * @keyword-cn 读取选题工作台, 母子聚合, 保留已入库子题, 按需读取文章
@@ -205,7 +246,11 @@ export class XhsTopicRepositoryService {
       tenantId?: string;
       userId: string;
     },
-    options: { includeStoredArticles?: boolean; withArticles?: boolean } = {},
+    options: {
+      includeStoredArticles?: boolean;
+      includeTrashedArticles?: boolean;
+      withArticles?: boolean;
+    } = {},
   ): Promise<XhsTopicWorkspaceGroup[]> {
     const entities = await this.topics
       .find(this.buildScopeFilter(scope), { projection: { article: 0 } })
@@ -215,12 +260,14 @@ export class XhsTopicRepositoryService {
       scope,
       childEntities.map((entity) => Number(entity.id)),
     );
+    const hiddenTopicIds = !options.includeStoredArticles
+      ? storedTopicIds
+      : options.includeTrashedArticles
+        ? new Set<number>()
+        : await this.listTrashedArticleTopicIds(scope, [...storedTopicIds]);
     if (options.withArticles !== false) {
       const visibleChildIds = childEntities
-        .filter(
-          (entity) =>
-            options.includeStoredArticles || !storedTopicIds.has(entity.id),
-        )
+        .filter((entity) => !hiddenTopicIds.has(entity.id))
         .map((entity) => entity.id);
       const articles = visibleChildIds.length
         ? await this.topics
@@ -252,8 +299,7 @@ export class XhsTopicRepositoryService {
     const childrenByParent = new Map<number, XhsChildTopicView[]>();
     for (const entity of childEntities) {
       if (entity.kind !== 'child' || !entity.parentId) continue;
-      if (!options.includeStoredArticles && storedTopicIds.has(entity.id))
-        continue;
+      if (hiddenTopicIds.has(entity.id)) continue;
       const children = childrenByParent.get(entity.parentId) ?? [];
       children.push(this.toChildView(entity, cleanup.draftArticle));
       childrenByParent.set(entity.parentId, children);
@@ -719,7 +765,7 @@ export class XhsTopicRepositoryService {
   }
 
   /**
-   * @description 文章库已发布文章被自动清理后，同步清空来源子题的文章并恢复未生成，子题标题保留。
+   * @description 文章库已发布文章被自动清理、或在回收站里被彻底清除后，同步清空来源子题的文章并恢复未生成，子题标题保留。
    *   文章集合的 userId 与选题集合口径不同，所以只按子题 ID 与租户定位。
    * @keyword-cn 文章库清理联动, 清空子题文章
    * @keyword-en library-cleanup-cascade, clear-child-article
@@ -1190,7 +1236,7 @@ export class XhsTopicRepositoryService {
   }
 
   /**
-   * @description 列出当前用户不挂母题的独立子选题（手动添加的笔记链接），供数据监控补齐抓取状态。
+   * @description 列出当前用户不挂母题的独立子选题（手动添加的笔记链接），供数据监控补齐抓取状态；文章在回收站里的不列出。
    * @keyword-cn 独立子选题, 手动链接选题
    * @keyword-en standalone-child-topic, manual-link-topic
    * @param scope 当前租户与用户作用域。
@@ -1211,9 +1257,13 @@ export class XhsTopicRepositoryService {
         .toArray(),
       this.cleanupSettings.get(scope.tenantId),
     ]);
-    return entities.map((entity) =>
-      this.toChildView(entity, cleanup.draftArticle),
+    const trashedTopicIds = await this.listTrashedArticleTopicIds(
+      scope,
+      entities.map((entity) => entity.id),
     );
+    return entities
+      .filter((entity) => !trashedTopicIds.has(entity.id))
+      .map((entity) => this.toChildView(entity, cleanup.draftArticle));
   }
 
   /**

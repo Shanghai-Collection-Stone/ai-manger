@@ -173,7 +173,7 @@ export class DouyinDataCrawlService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * @description 处理一条到期监控：满 14 天结束监控；作品已删除或不再是已发布就停止；缺作品 ID 或 Key 时记原因等下一轮；否则抓取。
+   * @description 处理一条到期监控：满 14 天结束监控；作品在回收站里跳过这一轮；作品已删除或不再是已发布就停止；缺作品 ID 或 Key 时记原因等下一轮；否则抓取。
    * @keyword-cn 处理到期监控, 监控到期结束
    * @keyword-en process-due-monitor, monitor-expiry
    * @param monitor 已持锁的监控行。
@@ -188,7 +188,15 @@ export class DouyinDataCrawlService implements OnModuleInit, OnModuleDestroy {
       await this.release(monitor, { status: 'finished', nextCrawlAt: null });
       return;
     }
-    const work = await this.works.findWork(monitor.workId.toHexString(), scope);
+    const workId = monitor.workId.toHexString();
+    const work = await this.works.findWork(workId, scope);
+    if (!work && (await this.works.isTrashed(workId, scope))) {
+      // 在回收站里只跳过这一轮，不停监控：恢复后在原来的 14 天窗口内接着抓
+      await this.release(monitor, {
+        nextCrawlAt: new Date(now.getTime() + interval),
+      });
+      return;
+    }
     if (!work || work.status !== 'published') {
       await this.release(monitor, {
         status: 'stopped',

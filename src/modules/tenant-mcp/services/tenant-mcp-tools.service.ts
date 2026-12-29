@@ -30,6 +30,7 @@ import {
 import { TenantMcpDouyinToolsService } from './tenant-mcp-douyin-tools.service.js';
 import { TenantMcpDriveToolsService } from './tenant-mcp-drive-tools.service.js';
 import { prepareMcpImage } from './tenant-mcp-image.js';
+import { ACTIVE_MEDIA } from '../../media-trash/media-trash.js';
 
 /** @keyword-en mcp-tool-execution, tenant-isolation */
 @Injectable()
@@ -203,6 +204,7 @@ export class TenantMcpToolsService {
             id: articleId,
             tenantId: principal.tenantId,
             publishStatus: 'published',
+            ...ACTIVE_MEDIA,
             'meta.xhsTopicId': { $exists: false },
           },
           {

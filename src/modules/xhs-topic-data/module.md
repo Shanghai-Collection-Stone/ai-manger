@@ -81,6 +81,7 @@
 - `XhsTopicCrawlService.syncArticlePublishSchedule(input)` — 根据文章发布状态创建、激活或暂停专用调度行 | keywords: 发布触发调度, 同步采集计划, publish-triggered-schedule, sync-crawl-plan
 - `XhsTopicCrawlService.pauseScheduleForTopic(topicId)` — 暂停子选题的周期采集计划 | keywords: 暂停采集计划, 取消调度, pause-crawl-schedule, cancel-schedule
 - `XhsTopicCrawlService.resumeScheduleForTopic(topicId)` — 恢复已有采集计划并排到下一个每日定点 | keywords: 恢复采集计划, 下一个定点, resume-crawl-schedule, next-daily-slot
+- `XhsTopicCrawlService.resumeArticleSchedule({topicId,articleId,libraryId})` — 文章从回收站恢复后续上原采集计划，已过期的转为完成，手动关闭的保持关闭 | keywords: 恢复文章采集, 沿用采集区间, resume-restored-article-crawl, keep-crawl-window
 - `XhsTopicCrawlService.setScheduleWindow(topicId,startAt,endAt)` — 设置周期采集的开始和硬截止时间 | keywords: 设置抓取区间, 采集时限, set-crawl-window, collection-deadline
 - `XhsTopicCrawlService.getNextRunAt(topicId)` — 从调度表读取真实的下次采集时间 | keywords: 下次采集时间, 调度表查询, next-crawl-time, schedule-table-query
 - `XhsTopicCrawlService.getScheduleStatus(topicId)` — 返回调度状态、下次时间与最近阻断原因 | keywords: 查询调度诊断, 任务阻断原因, get-schedule-diagnostics, task-block-reason
@@ -259,3 +260,5 @@
 新增集合：`xhs_topic_crawl_schedules`（已发布文章驱动的周期调度表，每个子选题一行）、`xhs_topic_crawl_tasks`（单次 Todo 的抓取运行记录，一次任务一行）、`xhs_topic_crawl_settings`（租户用户级每日抓取时刻与采集渠道）、`xhs_topic_opinions`（舆论分析缓存）。同时在既有集合上加了字段：`xhs_post_stats` 增加 `viewCount` / `shareCount` / `topicId` / `crawlRunId`，`xhs_topics` 增加 `crawl` 子文档（`status` / `lastCrawledAt` / `lastScheduledAt` / `cancelledAt`）。周期计划只负责按时创建新的单次 Todo，不承载业务执行，也不会复用旧 Todo。
 
 依赖：`TikhubModule`（TikHub 凭证与小红书直采）、`ArticleLibraryModule`（文章库专属工作区）、`ContextModule`（任务会话）、`TodoModule`（Todo 生命周期与 `XhsPostStatService`）、`XhsTopicModule`（选题仓储）、`AutoTaskRobotModule`（触发数据追踪 Agent）、`AiAgentModule`（舆论分析）、`AdminModule`（鉴权与 Agent 配置）。
+
+**回收站**：移入回收站的文章停止采集，回填、抓取目标汇总与手动链接同库查重都不再读到它；历史抓取数据保留。

@@ -58,7 +58,7 @@ describe('图库列表复合游标与关键词搜索', () => {
     const images = createListCollection({ createdAt });
     const clauses = await listClauses(images, { cursorId: 120, limit: 40 });
     expect(images.findOne).toHaveBeenCalledWith(
-      { $and: [{ tenantId: 'tenant' }, { id: 120 }] },
+      { $and: [{ tenantId: 'tenant', trashedAt: { $exists: false } }, { id: 120 }] },
       { projection: { _id: 0, createdAt: 1 } },
     );
     expect(clauses).toContainEqual({

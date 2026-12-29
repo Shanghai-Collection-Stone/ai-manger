@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import type { TrashState } from '../../media-trash/media-trash.js';
 
 /**
  * @description 抖音发布任务租约时长，固定十分钟。
@@ -73,11 +74,11 @@ export interface DouyinPublishedSnapshot {
 }
 
 /**
- * @description 抖音发布作品持久化实体，视频字段为入库时快照。
- * @keyword-cn 发布作品实体, 视频快照
+ * @description 抖音发布作品持久化实体，视频字段为入库时快照；移入回收站时在原记录上打标记。
+ * @keyword-cn 发布作品实体, 视频快照, 回收站状态
  * @keyword-en publish-work-entity, video-snapshot
  */
-export interface DouyinPublishWorkEntity {
+export interface DouyinPublishWorkEntity extends TrashState {
   _id: ObjectId;
   libraryId: ObjectId;
   tenantId?: string;

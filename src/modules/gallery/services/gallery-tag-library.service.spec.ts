@@ -23,7 +23,7 @@ const LEGACY = [
  * @keyword-cn 标签库测试桩, 内存集合
  * @keyword-en tag-library-test-stub, in-memory-collection
  */
-function createService(seed: { library?: Doc } = {}) {
+function createService(seed: { library?: Doc; videoTags?: Array<{ _id: string; count: number }> } = {}) {
   const libraries: Doc[] = seed.library ? [{ ...seed.library }] : [];
   const tagLinks = {
     countImagesPerTag: jest.fn().mockResolvedValue([{ tag: '海边', count: 1 }]),
@@ -55,7 +55,10 @@ function createService(seed: { library?: Doc } = {}) {
       Promise.resolve(libraries.find((row) => matches(row, filter)) ?? null),
   };
   const db = {
-    collection: () => libraryCollection,
+    collection: (name: string) =>
+      name === 'videos'
+        ? { aggregate: () => ({ toArray: () => Promise.resolve(seed.videoTags ?? []) }) }
+        : libraryCollection,
   } as unknown as Db;
   return {
     service: new GalleryTagLibraryService(
@@ -120,5 +123,17 @@ describe('GalleryTagLibraryService 新租户不写入预设标签，旧租户不
     expect(query.excludeTagNames).toEqual(
       expect.arrayContaining(['月亮湾店', '团建', '人像', '封面']),
     );
+  });
+
+  it('视频标签与图片标签合成同一份未归类列表，图片数与视频数分开', async () => {
+    const { service } = createService({
+      videoTags: [{ _id: '海边', count: 2 }, { _id: '航拍', count: 1 }],
+    });
+    const view = await service.get('t1', []);
+    expect(view.uncategorized).toEqual([
+      { tag: '海边', count: 1, videoCount: 2 },
+      { tag: '航拍', count: 0, videoCount: 1 },
+    ]);
+    expect(view.aliases).toEqual([]);
   });
 });

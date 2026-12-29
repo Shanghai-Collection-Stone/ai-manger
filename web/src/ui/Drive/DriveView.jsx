@@ -754,6 +754,7 @@ const BEHAVIOR_TYPE_LABEL = {
   'xhs.article.save': '文章存入文章库',
   'xhs.article.publish': '文章发布状态变化',
   'xhs.article.delete': '删除文章库文章',
+  'xhs.article.restore': '从回收站恢复文章',
   'douyin.script.drafts': 'AI 出了一批脚本',
   'douyin.script.confirm': '挑选脚本',
   'douyin.script.discard': '放弃整批脚本',
@@ -761,6 +762,8 @@ const BEHAVIOR_TYPE_LABEL = {
   'douyin.video.saved': '脚本出了成片',
   'douyin.work.save': '成片存入发布库',
   'douyin.work.publish': '抖音作品发布',
+  'douyin.work.delete': '抖音作品移入回收站',
+  'douyin.work.restore': '从回收站恢复抖音作品',
   'douyin.topic.delete': '删除脚本',
   'video.delete': '删除成片',
 };

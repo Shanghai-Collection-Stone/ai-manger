@@ -16,9 +16,30 @@ export interface VideoGroupEntity {
   name: string;
   description?: string;
   tags: string[];
+  /** @description 系统分组标识；有值时不能改名或删除。 */
+  system?: VideoGroupSystemKey;
+  /** @description 手动排序位置，越小越靠前；没排过的旧分组没有此字段。 */
+  order?: number;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * @description 视频系统分组：`final` 收拼接成片，`ai-clip` 收 AI 生成片段。
+ * @keyword-cn 视频系统分组, 成片分组
+ * @keyword-en video-system-group, final-video-group
+ */
+export type VideoGroupSystemKey = 'final' | 'ai-clip';
+
+/**
+ * @description 系统分组的显示名。
+ * @keyword-cn 系统分组名称
+ * @keyword-en system-group-names
+ */
+export const VIDEO_SYSTEM_GROUP_NAMES: Record<VideoGroupSystemKey, string> = {
+  final: '成片',
+  'ai-clip': 'AI 生成片段',
+};
 
 /**
  * @description 分组创建入参。

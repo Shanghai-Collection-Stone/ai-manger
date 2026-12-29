@@ -641,7 +641,7 @@ AI 抖音工作台（douyin-workbench）
 - `STORE_VISIT_PLAIN_SPEECH_RULE` — 探店台词「好念」规则：只用普通话常用词，人物设定或补充要求偏方言风格时只在语气节奏上体现；优先于人物设定和补充要求（点位台词也复用） | keywords: 台词好念规则, 普通话用词, plain-speech-rule, mandarin-wording
 - `STORE_VISIT_SELLING_POINT_RULE` — 探店台词「讲卖点，不念画面」规则：观众看得见画面，台词不复述颜色、灯光、摆设、招牌或屏幕上的字，每段只点出这是什么、再说能干嘛和好玩好吃在哪；可以按这是什么说常见玩法和好玩、好吃这类评价，具体事实仍只用资料里的（素材台词与点位台词共用） | keywords: 讲卖点规则, 不念画面, selling-point-rule, no-scene-narration
 - `findStoreVisitHardToVoiceWords(lines,facts)` — 找出台词里的方言谐音字，店名与素材说明里本来就有的不算 | keywords: 难念字眼核对, 方言词核对, find-hard-to-voice-words, dialect-word-check
-- `DouyinOutputVideoMeta` — 成片登记参数（名称、作用域、标签、时长、尺寸） | keywords: 成片登记参数, 视频库登记, output-video-meta, video-library-register
+- `DouyinOutputVideoMeta` — 成片登记参数（名称、作用域、标签、时长、尺寸，以及来源 `origin`：整片为 `final`、单镜与片段为 `ai-clip`，视频库据此自动归组） | keywords: 成片登记参数, 视频库登记, output-video-meta, video-library-register
 - `resolveStaticFilePath(url)` — 站内 `/static/...` 地址换成 `public` 下的磁盘路径，拒绝 `..` 穿越 | keywords: 站内地址转磁盘路径, 路径穿越防护, static-url-to-path, path-traversal-guard
 - `DouyinVideoStorageService()` — 抖音成片落库服务，另存探店配音与临时克隆录音 | keywords: 抖音成片落库, 视频库登记, douyin-output-video-storage, video-library-register
 - `DouyinVideoStorageService.saveFile(filePath,meta)` — 本地 mp4 存进视频库：OSS 配好时上传并按对象键登记，否则复制到 `public/uploads/douyin-video` 并登记站内地址 | keywords: 保存本地成片, 合成成片入库, save-local-video, store-merged-video
